@@ -1,0 +1,192 @@
+
+<script setup>
+import { reactive, ref } from 'vue'
+import { useRouter, RouterLink } from 'vue-router'
+
+const router = useRouter()
+
+const showPassword = ref(false)
+const error = ref('')
+
+const form = reactive({
+  name: '',
+  email: '',
+  password: '',
+  confirmPassword: '',
+  role: 'caregiver',
+})
+
+function handleRegister() {
+  error.value = ''
+
+  if (
+    !form.name.trim() ||
+    !form.email.trim() ||
+    !form.password ||
+    !form.confirmPassword
+  ) {
+    error.value = 'Please complete all fields.'
+    return
+  }
+
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+  if (!emailPattern.test(form.email.trim())) {
+    error.value = 'Please enter a valid email address.'
+    return
+  }
+
+  if (form.password.length < 6) {
+    error.value = 'Password must contain at least 6 characters.'
+    return
+  }
+
+  if (form.password !== form.confirmPassword) {
+    error.value = 'Passwords do not match.'
+    return
+  }
+
+  // Temporary registration for frontend development
+  router.push(`/${form.role}-dashboard`)
+}
+</script>
+
+<template>
+  <div class="auth-page register-page">
+
+    <!-- Branding -->
+    <div class="brand">
+      <div class="brand-icon">
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z" />
+          <path d="m8.5 8.5 7 7" />
+        </svg>
+      </div>
+
+      <h1>Ubat<span>Care</span></h1>
+      <p>Care made simple.</p>
+    </div>
+
+    <!-- Registration card -->
+    <div class="auth-card">
+      <h2>Create an account</h2>
+      <p class="subtitle">Start your journey with UbatCare.</p>
+
+      <form @submit.prevent="handleRegister" novalidate>
+
+        <!-- Full name -->
+        <div class="field">
+          <label for="name">Full name</label>
+          <input
+            id="name"
+            v-model="form.name"
+            type="text"
+            placeholder="Enter your full name"
+            autocomplete="name"
+          />
+        </div>
+
+        <!-- Email -->
+        <div class="field">
+          <label for="email">Email address</label>
+          <input
+            id="email"
+            v-model="form.email"
+            type="email"
+            placeholder="Enter your email"
+            autocomplete="email"
+          />
+        </div>
+
+        <!-- Password -->
+        <div class="field">
+          <label for="password">Password</label>
+
+          <div class="password-wrapper">
+            <input
+              id="password"
+              v-model="form.password"
+              :type="showPassword ? 'text' : 'password'"
+              placeholder="Create a password"
+              autocomplete="new-password"
+            />
+
+            <button
+              type="button"
+              class="password-toggle"
+              :aria-label="showPassword ? 'Hide passwords' : 'Show passwords'"
+              @click="showPassword = !showPassword"
+            >
+              {{ showPassword ? 'Hide' : 'Show' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Confirm password -->
+        <div class="field">
+          <label for="confirmPassword">Confirm password</label>
+          <input
+            id="confirmPassword"
+            v-model="form.confirmPassword"
+            :type="showPassword ? 'text' : 'password'"
+            placeholder="Confirm your password"
+            autocomplete="new-password"
+          />
+        </div>
+
+        <!-- Role selection -->
+        <div class="field">
+          <span class="field-label">Register as</span>
+
+          <div class="role-picker">
+            <button
+              type="button"
+              :class="{ active: form.role === 'caregiver' }"
+              :aria-pressed="form.role === 'caregiver'"
+              @click="form.role = 'caregiver'"
+            >
+              Caregiver
+            </button>
+
+            <button
+              type="button"
+              :class="{ active: form.role === 'elderly' }"
+              :aria-pressed="form.role === 'elderly'"
+              @click="form.role = 'elderly'"
+            >
+              Elderly
+            </button>
+          </div>
+        </div>
+
+        <!-- Validation error -->
+        <p v-if="error" class="error" role="alert">
+          {{ error }}
+        </p>
+
+        <!-- Register button -->
+        <button type="submit" class="primary-btn">
+          Create Account
+        </button>
+
+      </form>
+
+      <p class="switch-link">
+        Already have an account?
+        <RouterLink to="/login">Sign In</RouterLink>
+      </p>
+    </div>
+
+  </div>
+</template>
+
+<style scoped src="../../assets/auth.css"></style>

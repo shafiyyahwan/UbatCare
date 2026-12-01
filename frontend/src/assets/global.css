@@ -1,0 +1,226 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap');
+
+:root {
+  /* Colour palette */
+  --primary: #8b5cc7;
+  --primary-dark: #7042ad;
+  --secondary: #a875e5;
+  --lavender: #e8ddf8;
+  --background: #f6f2fc;
+  --surface: #ffffff;
+  --text: #251b3d;
+  --muted: #756b85;
+  --border: #ded3ed;
+  --success: #36b85a;
+  --danger: #dc2626;
+
+  /* Phone dimensions */
+  --phone-width: 414px;
+  --phone-height: 868px;
+
+  font-family: 'Poppins', sans-serif;
+  color: var(--text);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Desktop background */
+
+.app-wrapper {
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 16px;
+  overflow: hidden;
+  background: #ede9f3;
+}
+
+/* Phone frame */
+
+.phone-frame {
+  position: relative;
+  width: min(
+    var(--phone-width),
+    calc((100dvh - 32px) * 414 / 868)
+  );
+  aspect-ratio: 414 / 868;
+  flex-shrink: 0;
+  padding: 10px;
+  background: #111015;
+  border-radius: 52px;
+  box-shadow: 0 20px 60px rgba(37, 27, 61, 0.18);
+}
+
+/* Phone screen */
+
+.phone-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 42px;
+  overflow: hidden;
+  background: var(--background);
+}
+
+/* Dynamic Island */
+
+.dynamic-island {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 30%;
+  height: 30px;
+  border-radius: 30px;
+  background: #111015;
+  z-index: 20;
+  pointer-events: none;
+}
+
+/* Status bar */
+
+.status-bar {
+  position: relative;
+  height: 50px;
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 25px;
+  background: var(--background);
+  color: var(--text);
+  z-index: 10;
+}
+
+.status-time {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.status-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.status-icons svg {
+  display: block;
+}
+
+/* Scrollable application content */
+
+.screen-content {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  background: var(--background);
+}
+
+.screen-content::-webkit-scrollbar {
+  display: none;
+}
+
+/* Bottom home indicator */
+
+.home-indicator {
+  position: relative;
+  flex-shrink: 0;
+  width: 34%;
+  height: 4px;
+  margin: 8px auto;
+  border-radius: 10px;
+  background: #111015;
+}
+
+/* Physical buttons */
+
+.volume-up,
+.volume-down,
+.power-button {
+  position: absolute;
+  width: 4px;
+  background: #111015;
+  border-radius: 3px;
+}
+
+.volume-up {
+  left: -3px;
+  top: 19%;
+  height: 7%;
+}
+
+.volume-down {
+  left: -3px;
+  top: 28%;
+  height: 7%;
+}
+
+.power-button {
+  right: -3px;
+  top: 24%;
+  height: 10%;
+}
+
+/* Actual mobile devices */
+
+@media (max-width: 500px) {
+  .app-wrapper {
+    padding: 0;
+    background: var(--background);
+  }
+
+  .phone-frame {
+    width: 100%;
+    height: 100dvh;
+    aspect-ratio: auto;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .phone-screen {
+    border-radius: 0;
+  }
+
+  .dynamic-island,
+  .status-bar,
+  .home-indicator,
+  .volume-up,
+  .volume-down,
+  .power-button {
+    display: none;
+  }
+}
