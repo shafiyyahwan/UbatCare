@@ -2,8 +2,8 @@
 <script setup>
 import { reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { createUserWithEmailAndPassword } from 'firebase/auth'
-import { doc, setDoc } from 'firebase/firestore'
+import { createUserWithEmailAndPassword, signOut } from 'firebase/auth'
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { auth, db } from '../../firebase'
 
 const router = useRouter()
@@ -67,16 +67,32 @@ async function handleRegister() {
       name: form.name.trim(),
       email: form.email.trim(),
       role: form.role,
-      linkedUserIds: [],
+      linkedPatients: [],
+      createdAt: serverTimestamp(),
     }
 
     if (form.role === 'elderly') {
       userData.pairingCode = generatePairingCode()
     }
 
-    await setDoc(doc(db, 'users', user.uid), userData)
+    try {
+      // The Auth UID is the document ID — never user-supplied.
+      await setDoc(doc(db, 'users', user.uid), userData)
+    } catch (firestoreErr) {
+      // Auth succeeded but the profile write failed. Sign the account out
+      // and keep it recoverable: the profile is (re)created from Auth data
+      // on the next login instead of forcing a duplicate registration.
+      console.error('Firestore profile creation failed:', firestoreErr)
+      await signOut(auth)
+      error.value =
+        'Your account was created, but we could not save your profile. ' +
+        'Please sign in — your profile will be completed automatically.'
+      return
+    }
 
-    router.push(`/${form.role}-dashboard`)
+    router.push(
+      form.role === 'elderly' ? '/elderly/dashboard' : '/caregiver/dashboard',
+    )
   } catch (err) {
     switch (err.code) {
       case 'auth/email-already-in-use':
@@ -91,7 +107,14 @@ async function handleRegister() {
       case 'auth/network-request-failed':
         error.value = 'Network error. Please check your connection.'
         break
+      case 'auth/operation-not-allowed':
+        error.value = 'Email/password sign-up is not enabled in Firebase Authentication.'
+        break
+      case 'auth/configuration-not-found':
+        error.value = 'Authentication service not set up for this project.'
+        break
       default:
+        console.error('Registration error:', err.code, err.message)
         error.value = 'Registration failed. Please try again.'
     }
   } finally {

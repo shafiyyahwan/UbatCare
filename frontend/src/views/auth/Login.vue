@@ -3,7 +3,7 @@
 import { reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { signInWithEmailAndPassword } from 'firebase/auth'
-import { doc, getDoc } from 'firebase/firestore'
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { auth, db } from '../../firebase'
 
 const router = useRouter()
@@ -16,6 +16,27 @@ const form = reactive({
   email: '',
   password: '',
 })
+
+// Recovery for accounts whose Auth user exists but whose Firestore profile
+// write failed at registration. Rebuilds the profile from Auth data; the
+// role defaults to caregiver and can be corrected in the profile later.
+async function ensureUserProfile(user) {
+  const userDoc = await getDoc(doc(db, 'users', user.uid))
+
+  if (userDoc.exists()) {
+    return userDoc.data().role
+  }
+
+  await setDoc(doc(db, 'users', user.uid), {
+    name: user.displayName || user.email.split('@')[0],
+    email: user.email,
+    role: 'caregiver',
+    linkedPatients: [],
+    createdAt: serverTimestamp(),
+  })
+
+  return 'caregiver'
+}
 
 async function handleLogin() {
   error.value = ''
@@ -34,8 +55,16 @@ async function handleLogin() {
       form.password,
     )
 
-    const userDoc = await getDoc(doc(db, 'users', user.uid))
-    const role = userDoc.exists() ? userDoc.data().role : null
+    // Fetch the Firestore profile by the authenticated UID; rebuild it if
+    // registration's profile write previously failed.
+    let role
+    try {
+      role = await ensureUserProfile(user)
+    } catch (firestoreErr) {
+      console.error('Firestore profile fetch failed:', firestoreErr)
+      error.value = 'Could not load your profile. Please check your connection and try again.'
+      return
+    }
 
     if (role === 'caregiver') {
       router.push('/caregiver/dashboard')
