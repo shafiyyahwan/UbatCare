@@ -1,7 +1,12 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { useRouter } from "vue-router";
+import { signOut } from "firebase/auth";
 import elderlyWoman from "../../assets/elderly-woman.png";
 import Profile from "./Profile.vue";
+import { auth } from "../../firebase";
+
+const router = useRouter();
 
 const user = {
   name: "Aisyah",
@@ -261,6 +266,12 @@ function markTaken(id) {
 /* ---------- Navigation ---------- */
 
 const activeTab = ref("home");
+
+function handleLogout() {
+  signOut(auth)
+    .then(() => router.push("/login"))
+    .catch(() => router.push("/login"));
+}
 
 const navItems = [
   { id: "home", label: "Home" },
@@ -676,7 +687,7 @@ const navItems = [
         :sound-enabled="soundEnabled"
         @update:name="user.name = $event"
         @toggle-sound="enableSound"
-        @logged-out="activeTab = 'home'"
+        @logout="handleLogout"
       />
     </main>
 

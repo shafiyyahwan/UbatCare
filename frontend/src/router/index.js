@@ -55,8 +55,13 @@ function getCurrentUser() {
 }
 
 async function getUserRole(uid) {
-  const userDoc = await getDoc(doc(db, 'users', uid))
-  return userDoc.exists() ? userDoc.data().role : null
+  try {
+    const userDoc = await getDoc(doc(db, 'users', uid))
+    return userDoc.exists() ? userDoc.data().role : null
+  } catch (err) {
+    console.error('Failed to load user role from Firestore:', err)
+    return null
+  }
 }
 
 router.beforeEach(async (to) => {
@@ -64,6 +69,11 @@ router.beforeEach(async (to) => {
 
   if (to.meta.guestOnly && user) {
     const role = await getUserRole(user.uid)
+    // Role unreadable (Firestore down/rules) — avoid a redirect loop.
+    if (!role) {
+      await auth.signOut()
+      return '/login'
+    }
     return role === 'elderly' ? '/elderly/dashboard' : '/caregiver/dashboard'
   }
 
@@ -73,6 +83,10 @@ router.beforeEach(async (to) => {
     }
 
     const role = await getUserRole(user.uid)
+    if (!role) {
+      await auth.signOut()
+      return '/login'
+    }
     if (role !== to.meta.requiresRole) {
       return role === 'elderly' ? '/elderly/dashboard' : '/caregiver/dashboard'
     }
