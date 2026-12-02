@@ -1,20 +1,68 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRouter, RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
+import { signInWithEmailAndPassword } from 'firebase/auth'
+import { doc, getDoc } from 'firebase/firestore'
+import { auth, db } from '../../firebase'
 
 const router = useRouter()
+
 const showPassword = ref(false)
+const error = ref('')
+const loading = ref(false)
 
 const form = reactive({
   email: '',
   password: '',
-  role: 'caregiver',
 })
 
-function handleLogin() {
-  // Temporary login for frontend development
-  router.push(`/${form.role}-dashboard`)
+async function handleLogin() {
+  error.value = ''
+
+  if (!form.email.trim() || !form.password) {
+    error.value = 'Please enter your email and password.'
+    return
+  }
+
+  loading.value = true
+
+  try {
+    const { user } = await signInWithEmailAndPassword(
+      auth,
+      form.email.trim(),
+      form.password,
+    )
+
+    const userDoc = await getDoc(doc(db, 'users', user.uid))
+    const role = userDoc.exists() ? userDoc.data().role : null
+
+    if (role === 'caregiver') {
+      router.push('/caregiver/dashboard')
+    } else if (role === 'elderly') {
+      router.push('/elderly/dashboard')
+    } else {
+      error.value = 'Account profile not found. Please contact support.'
+    }
+  } catch (err) {
+    switch (err.code) {
+      case 'auth/invalid-credential':
+      case 'auth/user-not-found':
+      case 'auth/wrong-password':
+        error.value = 'Incorrect email or password.'
+        break
+      case 'auth/too-many-requests':
+        error.value = 'Too many attempts. Please try again later.'
+        break
+      case 'auth/network-request-failed':
+        error.value = 'Network error. Please check your connection.'
+        break
+      default:
+        error.value = 'Sign in failed. Please try again.'
+    }
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
@@ -86,34 +134,14 @@ function handleLogin() {
           </div>
         </div>
 
-        <!-- Role selection -->
-        <div class="field">
-          <span class="field-label">Continue as</span>
-
-          <div class="role-picker">
-            <button
-              type="button"
-              :class="{ active: form.role === 'caregiver' }"
-              :aria-pressed="form.role === 'caregiver'"
-              @click="form.role = 'caregiver'"
-            >
-              Caregiver
-            </button>
-
-            <button
-              type="button"
-              :class="{ active: form.role === 'elderly' }"
-              :aria-pressed="form.role === 'elderly'"
-              @click="form.role = 'elderly'"
-            >
-              Elderly
-            </button>
-          </div>
-        </div>
+        <!-- Validation error -->
+        <p v-if="error" class="error" role="alert">
+          {{ error }}
+        </p>
 
         <!-- Sign in button -->
-        <button type="submit" class="primary-btn">
-          Sign In
+        <button type="submit" class="primary-btn" :disabled="loading">
+          {{ loading ? 'Signing in...' : 'Sign In' }}
         </button>
 
       </form>

@@ -1,12 +1,16 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRouter, RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
+import { createUserWithEmailAndPassword } from 'firebase/auth'
+import { doc, setDoc } from 'firebase/firestore'
+import { auth, db } from '../../firebase'
 
 const router = useRouter()
 
 const showPassword = ref(false)
 const error = ref('')
+const loading = ref(false)
 
 const form = reactive({
   name: '',
@@ -16,7 +20,11 @@ const form = reactive({
   role: 'caregiver',
 })
 
-function handleRegister() {
+function generatePairingCode() {
+  return Array.from({ length: 6 }, () => Math.floor(Math.random() * 10)).join('')
+}
+
+async function handleRegister() {
   error.value = ''
 
   if (
@@ -46,8 +54,49 @@ function handleRegister() {
     return
   }
 
-  // Temporary registration for frontend development
-  router.push(`/${form.role}-dashboard`)
+  loading.value = true
+
+  try {
+    const { user } = await createUserWithEmailAndPassword(
+      auth,
+      form.email.trim(),
+      form.password,
+    )
+
+    const userData = {
+      name: form.name.trim(),
+      email: form.email.trim(),
+      role: form.role,
+      linkedUserIds: [],
+    }
+
+    if (form.role === 'elderly') {
+      userData.pairingCode = generatePairingCode()
+    }
+
+    await setDoc(doc(db, 'users', user.uid), userData)
+
+    router.push(`/${form.role}-dashboard`)
+  } catch (err) {
+    switch (err.code) {
+      case 'auth/email-already-in-use':
+        error.value = 'An account with this email already exists.'
+        break
+      case 'auth/invalid-email':
+        error.value = 'Please enter a valid email address.'
+        break
+      case 'auth/weak-password':
+        error.value = 'Password must contain at least 6 characters.'
+        break
+      case 'auth/network-request-failed':
+        error.value = 'Network error. Please check your connection.'
+        break
+      default:
+        error.value = 'Registration failed. Please try again.'
+    }
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
@@ -152,6 +201,7 @@ function handleRegister() {
               type="button"
               :class="{ active: form.role === 'caregiver' }"
               :aria-pressed="form.role === 'caregiver'"
+              :disabled="loading"
               @click="form.role = 'caregiver'"
             >
               Caregiver
@@ -161,6 +211,7 @@ function handleRegister() {
               type="button"
               :class="{ active: form.role === 'elderly' }"
               :aria-pressed="form.role === 'elderly'"
+              :disabled="loading"
               @click="form.role = 'elderly'"
             >
               Elderly
@@ -174,8 +225,8 @@ function handleRegister() {
         </p>
 
         <!-- Register button -->
-        <button type="submit" class="primary-btn">
-          Create Account
+        <button type="submit" class="primary-btn" :disabled="loading">
+          {{ loading ? 'Creating account...' : 'Create Account' }}
         </button>
 
       </form>
