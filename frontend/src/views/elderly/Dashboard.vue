@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import elderlyWoman from "../../assets/elderly-woman.png";
+import Profile from "./Profile.vue";
 
 const user = {
   name: "Aisyah",
@@ -669,28 +670,14 @@ const navItems = [
       </section>
 
       <!-- PROFILE TAB -->
-      <section v-if="activeTab === 'profile'" class="tab-page">
-        <h1>My Profile</h1>
-        <button class="sound-setting" @click="enableSound">
-          {{
-            soundEnabled ? "Reminder sound enabled" : "Enable reminder sound"
-          }}
-        </button>
-
-        <div class="profile-card">
-          <div class="profile-avatar">
-            {{ user.name.charAt(0) }}
-          </div>
-
-          <h2>{{ user.name }}</h2>
-          <p>Elderly Account</p>
-        </div>
-
-        <div class="profile-card">
-          <h2>My Caregiver</h2>
-          <p>No caregiver connected yet.</p>
-        </div>
-      </section>
+      <Profile
+        v-if="activeTab === 'profile'"
+        :name="user.name"
+        :sound-enabled="soundEnabled"
+        @update:name="user.name = $event"
+        @toggle-sound="enableSound"
+        @logged-out="activeTab = 'home'"
+      />
     </main>
 
     <div

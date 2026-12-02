@@ -153,17 +153,6 @@ textarea {
   display: none;
 }
 
-/* Bottom home indicator */
-
-.home-indicator {
-  position: relative;
-  flex-shrink: 0;
-  width: 34%;
-  height: 4px;
-  margin: 8px auto;
-  border-radius: 10px;
-  background: #111015;
-}
 
 /* Physical buttons */
 
@@ -217,7 +206,6 @@ textarea {
 
   .dynamic-island,
   .status-bar,
-  .home-indicator,
   .volume-up,
   .volume-down,
   .power-button {
