@@ -10,6 +10,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 
 
 # Locate and load the backend .env file
@@ -27,18 +28,50 @@ if not API_KEY:
 # Initialise Gemini client
 client = genai.Client(api_key=API_KEY)
 
+# Gemini model used by UbatCare
+MODEL_NAME = "gemini-3.5-flash-lite"
+
 
 def test_gemini_connection():
     """
-    Send a simple test request to Gemini.
+    Test the Gemini API connection.
 
     Returns:
         str: Gemini's text response.
     """
 
     response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
+        model=MODEL_NAME,
         contents="Reply with exactly: Gemini connection successful."
+    )
+
+    return response.text
+
+
+def generate_image_content(image_bytes, mime_type, prompt):
+    """
+    Send an image and prompt to Gemini for analysis.
+
+    Args:
+        image_bytes: Image data in bytes.
+        mime_type: Image format, such as image/jpeg or image/png.
+        prompt: Instructions for analysing the image.
+
+    Returns:
+        str: Gemini's text response.
+    """
+
+    image_part = types.Part.from_bytes(
+        data=image_bytes,
+        mime_type=mime_type
+    )
+
+    response = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=[
+            prompt,
+            image_part
+        ]
     )
 
     return response.text
