@@ -1,5 +1,9 @@
 <script setup>
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, onUnmounted } from "vue";
+import { onAuthStateChanged } from "firebase/auth";
+import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { auth, db } from "../../firebase";
+
 const read = (key, fallback) => {
   try {
     return JSON.parse(localStorage.getItem(key)) ?? fallback;
@@ -7,21 +11,38 @@ const read = (key, fallback) => {
     return fallback;
   }
 };
-const profile = ref(
-  read("ubatcare-profile", {
-    name: "Aisyah",
-    email: "aisyah@example.com",
-    phone: "",
-    dob: "",
-    avatar: 0,
-    photo: "",
-  }),
-);
-const caregivers = ref(
-  read("ubatcare-caregivers", [
-    { id: 1, name: "Nur Sarah", relationship: "Daughter" },
-  ]),
-);
+const profile = ref({
+  name: "",
+  email: "",
+  phone: "",
+  dob: "",
+  avatar: 0,
+  photo: "",
+  pairingCode: "",
+});
+
+const unsubscribe = onAuthStateChanged(auth, async (user) => {
+  if (!user) return;
+
+  try {
+    const snapshot = await getDoc(doc(db, "users", user.uid));
+
+    if (snapshot.exists()) {
+      profile.value = {
+        ...profile.value,
+        ...snapshot.data(),
+        email: user.email || "",
+      };
+    }
+  } catch (err) {
+    console.error("Failed to load profile:", err);
+  }
+});
+
+onUnmounted(() => unsubscribe());
+
+const caregivers = ref([]);
+
 const settings = ref(
   read("ubatcare-settings", {
     notifications: true,
@@ -30,11 +51,7 @@ const settings = ref(
     caregiver: true,
   }),
 );
-watch(
-  profile,
-  (v) => localStorage.setItem("ubatcare-profile", JSON.stringify(v)),
-  { deep: true },
-);
+
 watch(
   caregivers,
   (v) => localStorage.setItem("ubatcare-caregivers", JSON.stringify(v)),
@@ -87,11 +104,7 @@ function upload(e) {
   reader.readAsDataURL(file);
 }
 function connect() {
-  const bytes = crypto.getRandomValues(new Uint8Array(6));
-  code.value = Array.from(
-    bytes,
-    (b) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32],
-  ).join("");
+  code.value = profile.value.pairingCode || "Not available";
   copied.value = false;
   modal.value = "connect";
 }
@@ -103,9 +116,29 @@ async function copy() {
     copied.value = false;
   }
 }
-function saveEdit() {
-  profile.value = { ...draft.value };
-  modal.value = "";
+async function saveEdit() {
+  const user = auth.currentUser;
+  if (!user) return;
+
+  try {
+    const updates = {
+      name: draft.value.name.trim(),
+      phone: draft.value.phone,
+      dob: draft.value.dob,
+    };
+
+    await updateDoc(doc(db, "users", user.uid), updates);
+
+    profile.value = {
+      ...profile.value,
+      ...updates,
+    };
+
+    modal.value = "";
+  } catch (err) {
+    console.error(err);
+    alert("Failed to update profile.");
+  }
 }
 function savePhoto() {
   profile.value = {
@@ -254,6 +287,7 @@ const toggles = [
               >{{ label
               }}<input
                 v-model="draft[key]"
+                :disabled="key === 'email'"
                 :type="
                   key === 'email'
                     ? 'email'
@@ -706,7 +740,7 @@ button {
 }
 .profile-page,
 .uc-sheet {
-  font-family: 'Poppins', sans-serif;
+  font-family: "Poppins", sans-serif;
   color: var(--text);
   font-size: 14px;
 }

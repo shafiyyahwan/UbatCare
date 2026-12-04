@@ -1,16 +1,39 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
-import { signOut } from "firebase/auth";
+import { signOut, onAuthStateChanged } from "firebase/auth";
+import { doc, getDoc } from "firebase/firestore";
 import elderlyWoman from "../../assets/elderly-woman.png";
 import Profile from "./Profile.vue";
-import { auth } from "../../firebase";
+import History from "./History.vue";
+import { auth, db } from "../../firebase";
 
 const router = useRouter();
 
-const user = {
-  name: "Aisyah",
-};
+const user = ref({
+  name: "",
+});
+
+const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+  if (!currentUser) {
+    router.push("/login");
+    return;
+  }
+
+  try {
+    const snapshot = await getDoc(
+      doc(db, "users", currentUser.uid)
+    );
+
+    if (snapshot.exists()) {
+      user.value.name = snapshot.data().name || "User";
+    }
+  } catch (err) {
+    console.error("Failed to load profile:", err);
+  }
+});
+
+onUnmounted(() => unsubscribe());
 
 /* ---------- Date and greeting ---------- */
 
@@ -650,35 +673,7 @@ const navItems = [
       </section>
 
       <!-- HISTORY TAB -->
-      <section v-if="activeTab === 'history'" class="tab-page">
-        <h1>Medication History</h1>
-        <p class="page-description">Today's recorded medications.</p>
-
-        <div class="med-list">
-          <article
-            v-for="med in meds.filter((item) => item.taken)"
-            :key="med.id"
-            class="med-card"
-          >
-            <div class="med-details">
-              <h3>{{ med.name }}</h3>
-              <p>{{ med.dosage }}</p>
-              <p>Scheduled: {{ formatTime(med.time) }}</p>
-              <p v-if="med.takenAt">
-                Recorded:
-                {{
-                  new Date(med.takenAt).toLocaleTimeString("en-GB", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                }}
-              </p>
-            </div>
-
-            <span class="status status-taken">Taken</span>
-          </article>
-        </div>
-      </section>
+      <History v-if="activeTab === 'history'" />
 
       <!-- PROFILE TAB -->
       <Profile

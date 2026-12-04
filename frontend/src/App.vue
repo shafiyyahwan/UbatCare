@@ -127,8 +127,6 @@ onUnmounted(() => {
           <RouterView />
         </main>
 
-        <!-- Home indicator -->
-        <div class="home-indicator"></div>
 
       </div>
     </div>
