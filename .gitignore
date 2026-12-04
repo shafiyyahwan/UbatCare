@@ -6,3 +6,4 @@ __pycache__/
 !.env.example
 serviceAccountKey.json
 dist/
+backend/uploads/

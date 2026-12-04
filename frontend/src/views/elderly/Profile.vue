@@ -3,6 +3,10 @@ import { ref, computed, watch, onUnmounted } from "vue";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { auth, db } from "../../firebase";
+import defPfp1 from "../../assets/1.png";
+import defPfp2 from "../../assets/2.png";
+import defPfp3 from "../../assets/3.png";
+import defPfp4 from "../../assets/4.png";
 
 const read = (key, fallback) => {
   try {
@@ -16,7 +20,7 @@ const profile = ref({
   email: "",
   phone: "",
   dob: "",
-  avatar: 0,
+  avatar: null,
   photo: "",
   pairingCode: "",
 });
@@ -32,6 +36,7 @@ const unsubscribe = onAuthStateChanged(auth, async (user) => {
         ...profile.value,
         ...snapshot.data(),
         email: user.email || "",
+        avatar: snapshot.data().avatar ?? 0,
       };
     }
   } catch (err) {
@@ -71,20 +76,31 @@ const modal = ref(""),
   copied = ref(false),
   error = ref("");
 const emit = defineEmits(["logout"]);
-const avatars = [0, 1, 2, 3, 4];
-const avatarLabel = (i) => `Default ${avatars.includes(i) ? i + 1 : 1}`;
-const picture = computed(() => profile.value.photo || "");
+const avatars = [
+  { index: 0, src: defPfp1, label: "Default avatar 1" },
+  { index: 1, src: defPfp2, label: "Default avatar 2" },
+  { index: 2, src: defPfp3, label: "Default avatar 3" },
+  { index: 3, src: defPfp4, label: "Default avatar 4" },
+];
+const UPLOAD_INDEX = 4;
+const photoInput = ref(null);
+const picture = computed(() => profile.value.photo || avatars.find(a => a.index === profile.value.avatar)?.src || "");
 function openEdit() {
   draft.value = { ...profile.value };
   modal.value = "edit";
 }
 function openPhoto() {
-  selected.value = avatars.includes(profile.value.avatar)
-    ? profile.value.avatar
-    : 0;
+  selected.value = profile.value.photo
+    ? UPLOAD_INDEX
+    : avatars.some((a) => a.index === profile.value.avatar)
+      ? profile.value.avatar
+      : 0;
   photo.value = profile.value.photo;
   error.value = "";
   modal.value = "photo";
+}
+function triggerUpload() {
+  photoInput.value?.click();
 }
 function upload(e) {
   const file = e.target.files?.[0];
@@ -94,14 +110,18 @@ function upload(e) {
     file.size > 1500000
   ) {
     error.value = "Choose a JPG, PNG or WebP under 1.5 MB.";
+    e.target.value = "";
     return;
   }
   const reader = new FileReader();
   reader.onload = () => {
     photo.value = reader.result;
+    selected.value = UPLOAD_INDEX;
     error.value = "";
   };
   reader.readAsDataURL(file);
+  // Allow re-selecting the same file later.
+  e.target.value = "";
 }
 function connect() {
   code.value = profile.value.pairingCode || "Not available";
@@ -140,13 +160,29 @@ async function saveEdit() {
     alert("Failed to update profile.");
   }
 }
-function savePhoto() {
-  profile.value = {
-    ...profile.value,
-    avatar: selected.value,
-    photo: photo.value,
-  };
-  modal.value = "";
+async function savePhoto() {
+  const user = auth.currentUser;
+  if (!user) return;
+
+  try {
+    if (selected.value !== UPLOAD_INDEX) {
+      await updateDoc(doc(db, "users", user.uid), {
+        avatar: selected.value,
+        photo: "",
+      });
+    }
+
+    profile.value = {
+      ...profile.value,
+      avatar: selected.value,
+      photo: photo.value,
+    };
+
+    modal.value = "";
+  } catch (err) {
+    console.error(err);
+    error.value = "Failed to save profile picture.";
+  }
 }
 function remove() {
   caregivers.value = caregivers.value.filter((c) => c.id !== active.value.id);
@@ -166,24 +202,16 @@ const toggles = [
 ];
 </script>
 <template>
-  <div class="profile-page">
-    <header class="top">
+  <div class="profile-page uc-profile-content">
+    <header class="profile-heading">
       <h1>My Profile</h1>
-      <button class="icon" aria-label="Settings" @click="modal = 'settings'">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-        >
-          <path
-            d="M10 3h4l1 3 3 1 3 3-2 2 2 2-3 3-3 1-1 3h-4l-1-3-3-1-3-3 2-2-2-2 3-3 3-1z"
-          />
-          <circle cx="12" cy="12" r="3" />
+      <button class="icon settings-icon" aria-label="Settings" @click="modal = 'settings'">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path fill-rule="evenodd" d="M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.08-.98l2.11-1.65-2-3.46-2.49 1a7.3 7.3 0 0 0-1.69-.98L15 3H9l-.35 2.93c-.61.24-1.17.57-1.69.98l-2.49-1-2 3.46 2.11 1.65a6.5 6.5 0 0 0 0 1.96l-2.11 1.65 2 3.46 2.49-1c.52.41 1.08.74 1.69.98L9 21h6l.35-2.93c.61-.24 1.17-.57 1.69-.98l2.49 1 2-3.46-2.1-1.65zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" />
         </svg>
       </button>
     </header>
-    <section class="hero">
+    <section class="profile-hero">
       <button
         class="portrait"
         aria-label="Change profile picture"
@@ -192,7 +220,7 @@ const toggles = [
         <img v-if="picture" :src="picture" alt="Profile picture" /><span
           v-else
           class="avatar-placeholder"
-          >{{ avatarLabel(profile.avatar) }}</span
+          >{{ profile.name.charAt(0) || "?" }}</span
         ><span class="camera"
           ><svg
             viewBox="0 0 24 24"
@@ -205,19 +233,34 @@ const toggles = [
         ></span>
       </button>
       <h2>{{ profile.name }}</h2>
-      <span class="role">Elderly Account</span
-      ><button class="outline" @click="openEdit">Edit Profile</button>
+      <span class="role">Elderly Account</span>
     </section>
-    <section class="card">
-      <h2>Personal Information</h2>
+    <section class="profile-panel">
+      <div class="profile-heading">
+        <h2>Personal Information</h2>
+        <button class="edit-btn" @click="openEdit">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z" />
+          </svg>
+          Edit
+        </button>
+      </div>
       <div v-for="[key, label] in fields" :key="key" class="field">
         <small>{{ label }}</small
         ><strong>{{ profile[key] || "Not provided" }}</strong>
       </div>
     </section>
-    <section class="card">
-      <div class="top"><h2>My Caregivers</h2></div>
-      <button class="primary" @click="connect">+ Connect Caregiver</button>
+    <section class="profile-panel caregivers-card">
+      <div class="profile-heading">
+        <h2>My Caregivers</h2>
+        <button class="edit-btn" type="button" aria-label="Add caregiver" @click="connect">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="7" r="4" />
+            <path d="M2 21v-2a7 7 0 0 1 14 0v2M19 8v6M16 11h6" />
+          </svg>
+          Add
+        </button>
+      </div>
       <p v-if="!caregivers.length" class="muted">
         No caregivers connected yet.
       </p>
@@ -249,32 +292,36 @@ const toggles = [
           </button>
           <template v-if="modal === 'photo'"
             ><h2>Choose Profile Picture</h2>
-            <label class="upload"
-              >Upload Photo<input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                @change="upload"
-            /></label>
             <p v-if="error">{{ error }}</p>
-            <img
-              v-if="photo"
-              class="preview"
-              :src="photo"
-              alt="Selected photo"
+            <input
+              ref="photoInput"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              class="visually-hidden"
+              aria-label="Upload a profile photo"
+              @change="upload"
             />
-            <h3>Choose an Avatar</h3>
             <div class="avatars">
               <button
-                v-for="(_, i) in avatars"
-                :key="i"
-                :class="{ chosen: !photo && selected === i }"
-                :aria-label="avatarLabel(i)"
+                v-for="avatar in avatars"
+                :key="avatar.index"
+                :class="{ chosen: !photo && selected === avatar.index }"
+                :aria-label="avatar.label"
                 @click="
-                  selected = i;
+                  selected = avatar.index;
                   photo = '';
                 "
               >
-                <span class="avatar-placeholder">{{ avatarLabel(i) }}</span>
+                <img :src="avatar.src" :alt="avatar.label" />
+              </button>
+
+              <button
+                :class="{ chosen: !!photo }"
+                aria-label="Upload your own photo"
+                @click="triggerUpload"
+              >
+                <img v-if="photo" :src="photo" alt="Your uploaded photo" />
+                <span v-else class="upload-plus" aria-hidden="true">+</span>
               </button>
             </div>
             <button class="primary" @click="savePhoto">
@@ -376,14 +423,7 @@ const toggles = [
   color: var(--ink);
   box-sizing: border-box;
 }
-.profile-page {
-  max-width: 430px;
-  margin: auto;
-  padding: 18px 16px 100px;
-  background: #faf8fd;
-  min-height: 100%;
-}
-.top {
+.profile-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -400,14 +440,14 @@ h2 {
 h3 {
   font-size: 15px;
 }
-.hero {
+.profile-hero {
   text-align: center;
   background: #e8ddf8;
   border-radius: 22px;
   padding: 24px 16px;
   margin: 18px 0;
 }
-.hero h2 {
+.profile-hero h2 {
   font-size: 22px;
   margin: 12px 0 6px;
 }
@@ -415,16 +455,24 @@ h3 {
   position: relative;
   width: 108px;
   height: 108px;
+  box-sizing: border-box;
   padding: 0;
-  border: 3px solid white;
+  border: none;
   border-radius: 50%;
   background: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
 }
 .portrait img {
   width: 100%;
   height: 100%;
   border-radius: 50%;
   object-fit: cover;
+  object-position: center;
+  display: block;
+  flex-shrink: 0;
 }
 .camera {
   position: absolute;
@@ -444,14 +492,14 @@ h3 {
 }
 .role {
   display: table;
-  margin: 0 auto 14px;
+  margin: 0 auto;
   background: #f5effc;
   border-radius: 20px;
   padding: 5px 12px;
   font-size: 12px;
   color: #76519f;
 }
-.card {
+.profile-panel {
   background: white;
   border-radius: 18px;
   padding: 16px;
@@ -603,36 +651,52 @@ button {
   background: #faf8fd;
   color: #30233f;
 }
-.upload {
-  background: #f4eefb;
-  padding: 14px;
-  border-radius: 12px;
-}
 .avatars {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .avatars button {
+  min-width: 0;
+  aspect-ratio: 1;
+  width: 100%;
   padding: 3px;
-  border: 2px solid transparent;
-  border-radius: 15px;
+  border: 1px solid transparent;
+  border-radius: 50%;
   background: transparent;
 }
 .avatars button.chosen {
   border-color: var(--purple);
+  background: #f4eefb;
 }
 .avatars img {
   width: 100%;
+  height: 100%;
   display: block;
-  border-radius: 12px;
-}
-.preview {
-  width: 80px;
-  height: 80px;
-  object-fit: cover;
   border-radius: 50%;
-  margin: auto;
+  object-fit: cover;
+  object-position: center;
+}
+.upload-plus {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border: 2px dashed var(--purple);
+  border-radius: 50%;
+  color: var(--purple);
+  font-size: 28px;
+  font-weight: 600;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 .pair {
   background: #eee4fa;
@@ -660,22 +724,10 @@ button {
   height: 22px;
 }
 
-.profile-page {
-  position: relative;
-  max-width: none;
-  width: 100%;
-  margin: 0;
-  padding: 0 0 24px;
-  background: transparent;
-  min-height: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-.profile-page > .top {
+.profile-page > .profile-heading {
   margin-bottom: 16px;
 }
-.hero {
+.profile-hero {
   margin-top: 0;
 }
 .uc-overlay {
@@ -701,25 +753,19 @@ button {
   background: #e8ddf8;
   color: #76519f;
   border-radius: 50%;
-  font-size: 12px;
+  font-size: 30px;
   font-weight: 600;
   text-align: center;
   aspect-ratio: 1;
   width: 100%;
 }
 .caregiver-placeholder {
+  font-size: 18px;
   width: 48px;
   flex: 0 0 48px;
-  font-size: 18px;
-}
-.avatars {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .avatars button {
   min-width: 0;
-}
-.avatars button.chosen {
-  background: #f4eefb;
 }
 .portrait .avatar-placeholder {
   height: 100%;
@@ -734,9 +780,6 @@ button {
   font-size: 14px;
   font-weight: 400;
   min-width: 0;
-}
-.upload input {
-  font-size: 12px !important;
 }
 .profile-page,
 .uc-sheet {
@@ -764,4 +807,70 @@ button {
 .profile-page small {
   color: var(--muted);
 }
+
+.edit-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  color: var(--purple);
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 8px;
+}
+.edit-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.profile-panel .profile-heading h2 {
+  margin: 0;
+}
+
+.settings-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.settings-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.caregivers-card > .profile-heading {
+  margin-bottom: 4px;
+}
+.caregivers-card > .muted {
+  margin: 0;
+}
+/* Profile is a normal-flow child of Dashboard .dash-scroll. */
+.profile-page.uc-profile-content {
+  position: relative;
+  inset: auto;
+  display: block;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 0 0 16px;
+  overflow: visible;
+  box-sizing: border-box;
+  background: transparent;
+}
+.profile-page .profile-panel,
+.profile-page .profile-hero {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.profile-panel > .profile-heading { margin-bottom: 8px; }
+.profile-panel > .profile-heading h2 { margin: 0; }
+.edit-btn { flex-shrink: 0; width: auto; }
+.portrait img { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); }
+.camera { z-index: 1; }
 </style>

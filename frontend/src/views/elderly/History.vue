@@ -2,48 +2,16 @@
 <script setup>
 import { computed, ref } from "vue";
 
-/* ---------- Dummy dataset ---------- */
+/* Medication records — connect to Firebase when ready. */
+const doseRecords = [];
 
-// One flat list of dose records; every statistic and chart is derived
-// from this single source so the numbers always agree.
-const doseRecords = [
-  // This week
-  { id: 1, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-11-30", time: "08:00", status: "taken" },
-  { id: 2, med: "Medication B", dosage: "5 mg · 1 tablet", date: "2026-11-30", time: "10:00", status: "taken" },
-  { id: 3, med: "Medication C", dosage: "10 mg · 1 tablet", date: "2026-11-30", time: "15:00", status: "missed" },
-  { id: 4, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-12-01", time: "08:00", status: "taken" },
-  { id: 5, med: "Medication B", dosage: "5 mg · 1 tablet", date: "2026-12-01", time: "10:00", status: "missed" },
-  { id: 6, med: "Medication D", dosage: "1 capsule", date: "2026-12-01", time: "20:00", status: "taken" },
-  { id: 7, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-12-02", time: "08:00", status: "taken" },
-  { id: 8, med: "Medication C", dosage: "10 mg · 1 tablet", date: "2026-12-02", time: "15:00", status: "taken" },
-  { id: 9, med: "Medication D", dosage: "1 capsule", date: "2026-12-02", time: "20:00", status: "missed" },
-  { id: 10, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-12-03", time: "08:00", status: "taken" },
-  { id: 11, med: "Medication B", dosage: "5 mg · 1 tablet", date: "2026-12-03", time: "10:00", status: "taken" },
-  { id: 12, med: "Medication C", dosage: "10 mg · 1 tablet", date: "2026-12-03", time: "15:00", status: "taken" },
-  { id: 13, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-12-04", time: "08:00", status: "taken" },
-  { id: 14, med: "Medication B", dosage: "5 mg · 1 tablet", date: "2026-12-04", time: "10:00", status: "missed" },
-  { id: 15, med: "Medication D", dosage: "1 capsule", date: "2026-12-04", time: "20:00", status: "upcoming" },
-
-  // Previous weeks (last 4 weeks window)
-  { id: 16, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-11-24", time: "08:00", status: "taken" },
-  { id: 17, med: "Medication B", dosage: "5 mg · 1 tablet", date: "2026-11-24", time: "10:00", status: "taken" },
-  { id: 18, med: "Medication C", dosage: "10 mg · 1 tablet", date: "2026-11-24", time: "15:00", status: "missed" },
-  { id: 19, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-11-25", time: "08:00", status: "missed" },
-  { id: 20, med: "Medication D", dosage: "1 capsule", date: "2026-11-25", time: "20:00", status: "taken" },
-  { id: 21, med: "Medication B", dosage: "5 mg · 1 tablet", date: "2026-11-26", time: "10:00", status: "taken" },
-  { id: 22, med: "Medication C", dosage: "10 mg · 1 tablet", date: "2026-11-26", time: "15:00", status: "taken" },
-  { id: 23, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-11-17", time: "08:00", status: "taken" },
-  { id: 24, med: "Medication B", dosage: "5 mg · 1 tablet", date: "2026-11-17", time: "10:00", status: "missed" },
-  { id: 25, med: "Medication D", dosage: "1 capsule", date: "2026-11-17", time: "20:00", status: "taken" },
-  { id: 26, med: "Medication C", dosage: "10 mg · 1 tablet", date: "2026-11-10", time: "15:00", status: "taken" },
-  { id: 27, med: "Medication A", dosage: "500 mg · 1 tablet", date: "2026-11-10", time: "08:00", status: "missed" },
-  { id: 28, med: "Medication B", dosage: "5 mg · 1 tablet", date: "2026-11-09", time: "10:00", status: "taken" },
-  { id: 29, med: "Medication D", dosage: "1 capsule", date: "2026-11-09", time: "20:00", status: "missed" },
-];
+function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
 
 /* ---------- Overview: calendar period filter ---------- */
 
-const TODAY = "2026-12-04";
+const TODAY = localDate();
 
 const periodType = ref("daily"); // 'daily' | 'weekly' | 'monthly'
 const periodAnchor = ref(TODAY); // any date inside the selected period
@@ -116,10 +84,7 @@ function pickMonth(month, year) {
 
 // A month is future when it starts after today (calendar-date comparison).
 function isMonthInFuture(year, month) {
-  const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
-  const { start } = overviewRange.value;
-  const anchorStart = `${year}-${String(month).padStart(2, "0")}`;
-  return monthStart > TODAY && anchorStart !== start.slice(0, 7);
+  return localDate(new Date(year, month - 1, 1)) > TODAY;
 }
 
 // A date is future when it is after today (calendar-date comparison).
@@ -136,7 +101,7 @@ function isDateSelected(date) {
 
 /* ---------- Daily picker: month grid ---------- */
 
-const pickerWeekdayLabels = ["M", "T", "W", "T", "F", "S", "S"];
+const pickerWeekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 // Calendar grid (Mondays first) for the picker's browsed month.
 const pickerCalendar = computed(() => {
@@ -146,7 +111,7 @@ const pickerCalendar = computed(() => {
   cursor.setDate(cursor.getDate() - ((cursor.getDay() + 6) % 7)); // back to Monday
 
   for (let i = 0; i < 42; i++) {
-    const iso = cursor.toISOString().slice(0, 10);
+    const iso = localDate(cursor);
     grid.push({
       date: iso,
       day: cursor.getDate(),
@@ -167,50 +132,33 @@ function shiftPickerMonth(direction) {
 const pickerMonthTitle = computed(() =>
   new Date(pickerYear.value, pickerMonth.value - 1, 1).toLocaleDateString(
     "en-GB",
-    { month: "long", year: "numeric" },
+    { month: "short", year: "numeric" },
   ),
 );
 
 /* ---------- Weekly picker: week ranges ---------- */
 
-// Six previous weeks plus the current one, Monday–Sunday.
+// Weekly calendar: select an entire Monday–Sunday row.
 const pickerWeeks = computed(() => {
+  const cells = pickerCalendar.value;
   const weeks = [];
-  const fmt = (d) =>
-    d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-
-  for (let offset = -5; offset <= 0; offset++) {
-    const monday = new Date(TODAY + "T00:00:00");
-    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    monday.setDate(monday.getDate() + offset * 7);
-
-    const sunday = new Date(monday);
-    sunday.setDate(sunday.getDate() + 6);
-
-    const start = monday.toISOString().slice(0, 10);
-    const end = sunday.toISOString().slice(0, 10);
-
-    weeks.push({
-      start,
-      end,
-      label: `${fmt(monday)} – ${fmt(sunday)} ${sunday.getFullYear()}`,
-      current: start <= TODAY && TODAY <= end,
-    });
+  for (let i = 0; i < cells.length; i += 7) {
+    const days = cells.slice(i, i + 7);
+    if (days.every(day => day.outside)) continue;
+    const start = days[0].date;
+    const end = days[6].date;
+    weeks.push({ start, end, days, current: start <= TODAY && TODAY <= end });
   }
   return weeks;
 });
-
 function isWeekSelected(week) {
-  return (
-    periodType.value === "weekly" &&
-    isSameCalendarDate(week.start, periodAnchor.value)
-  );
+  return week.start === overviewRange.value.start;
 }
 
 // Resolve the anchored period to concrete [start, end] dates.
 const overviewRange = computed(() => {
   const anchor = new Date(periodAnchor.value + "T00:00:00");
-  const iso = (d) => d.toISOString().slice(0, 10);
+  const iso = (d) => localDate(d);
 
   if (periodType.value === "daily") {
     return { start: periodAnchor.value, end: periodAnchor.value };
@@ -240,7 +188,7 @@ const periodLabel = computed(() => {
   if (periodType.value === "daily") {
     return start === TODAY
       ? "Today"
-      : fmt(start, { weekday: "long", day: "numeric", month: "long" });
+      : fmt(start, { weekday: "short", day: "numeric", month: "short" });
   }
   if (periodType.value === "weekly") {
     const sameMonth = start.slice(0, 7) === end.slice(0, 7);
@@ -249,7 +197,7 @@ const periodLabel = computed(() => {
     return `${from} – ${to}`;
   }
   // monthly
-  return fmt(start, { month: "long", year: "numeric" });
+  return fmt(start, { month: "short", year: "numeric" });
 });
 
 // Calendar-date comparison: compare YYYY-MM-DD strings, never timestamps.
@@ -261,19 +209,20 @@ function isSameCalendarDate(a, b) {
 // Compares calendar dates (YYYY-MM-DD), never timestamps.
 const canGoNext = computed(() => {
   const { start, end } = overviewRange.value;
-  return !(TODAY >= start && TODAY <= end);
+  return end < TODAY;
 });
 
 function shiftPeriod(direction) {
+  if (direction > 0 && !canGoNext.value) return;
   const anchor = new Date(periodAnchor.value + "T00:00:00");
-  const iso = (d) => d.toISOString().slice(0, 10);
+  const iso = (d) => localDate(d);
 
   if (periodType.value === "daily") {
     anchor.setDate(anchor.getDate() + direction);
-    periodAnchor.value = iso(anchor);
+    periodAnchor.value = iso(anchor) > TODAY ? TODAY : iso(anchor);
   } else if (periodType.value === "weekly") {
     anchor.setDate(anchor.getDate() + direction * 7);
-    periodAnchor.value = iso(anchor);
+    periodAnchor.value = iso(anchor) > TODAY ? TODAY : iso(anchor);
   } else {
     // Monthly: work from day 1 to avoid month-length drift, and clamp
     // the day when returning to a shorter month.
@@ -286,7 +235,7 @@ function shiftPeriod(direction) {
       0,
     ).getDate();
     anchor.setDate(Math.min(day, daysInMonth));
-    periodAnchor.value = iso(anchor);
+    periodAnchor.value = iso(anchor) > TODAY ? TODAY : iso(anchor);
   }
 }
 
@@ -309,6 +258,7 @@ const overviewRecords = computed(() => {
 
   return doseRecords.filter(
     (r) =>
+      r.status !== "upcoming" &&
       r.date >= start &&
       r.date <= end &&
       (selectedMed.value === "all" || r.med === selectedMed.value),
@@ -321,6 +271,7 @@ const intakeRecords = computed(() => {
 
   return doseRecords.filter(
     (r) =>
+      r.status !== "upcoming" &&
       r.date >= start &&
       r.date <= end &&
       (selectedMed.value === "all" || r.med === selectedMed.value),
@@ -407,7 +358,7 @@ const barChart = computed(() => {
 
   // Fill in empty groups so the axis shows the full calendar period.
   const entries = [];
-  const iso = (d) => d.toISOString().slice(0, 10);
+  const iso = (d) => localDate(d);
 
   if (granularity === "time") {
     entries.push(
@@ -514,7 +465,7 @@ function weekStart(date) {
   const d = new Date(date + "T00:00:00");
   const day = (d.getDay() + 6) % 7; // Monday = 0
   d.setDate(d.getDate() - day);
-  return d.toISOString().slice(0, 10);
+  return localDate(d);
 }
 
 /* ---------- Intake history grouped by date ---------- */
@@ -544,9 +495,9 @@ const groupedHistory = computed(() => {
         date === TODAY
           ? "Today"
           : new Date(date + "T00:00:00").toLocaleDateString("en-GB", {
-              weekday: "long",
+              weekday: "short",
               day: "numeric",
-              month: "long",
+              month: "short",
             }),
       doses: [...doses].sort((a, b) => a.time.localeCompare(b.time)),
     }));
@@ -698,8 +649,7 @@ function formatTime(time) {
                 class="picker-year-arrow"
                 aria-label="Next month"
                 :disabled="
-                  pickerYear >= currentYear &&
-                  pickerMonth === Number(TODAY.slice(5, 7))
+                  isMonthInFuture(pickerYear, pickerMonth + 1) || (pickerYear === currentYear && pickerMonth >= Number(TODAY.slice(5, 7)))
                 "
                 @click="shiftPickerMonth(1)"
               >
@@ -751,19 +701,64 @@ function formatTime(time) {
 
           <!-- WEEKLY: week ranges -->
           <template v-else-if="periodType === 'weekly'">
-            <div class="week-list" role="listbox" aria-label="Select a week">
+            <div class="picker-head">
               <button
-                v-for="week in pickerWeeks"
-                :key="week.start"
                 type="button"
-                role="option"
-                class="week-option"
-                :class="{ selected: isWeekSelected(week) }"
-                :aria-selected="isWeekSelected(week)"
-                @click="pickWeek(week)"
+                class="picker-year-arrow"
+                aria-label="Previous month"
+                @click="shiftPickerMonth(-1)"
               >
-                <span>{{ week.label }}</span>
-                <span v-if="week.current" class="week-current-tag">This week</span>
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
+
+              <strong>{{ pickerMonthTitle }}</strong>
+
+              <button
+                type="button"
+                class="picker-year-arrow"
+                aria-label="Next month"
+                :disabled="
+                  isMonthInFuture(pickerYear, pickerMonth + 1) || (pickerYear === currentYear && pickerMonth >= Number(TODAY.slice(5, 7)))
+                "
+                @click="shiftPickerMonth(1)"
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="weekly-calendar">
+              <div class="calendar-grid">
+                <span v-for="label in pickerWeekdayLabels" :key="label" class="calendar-weekday">{{ label }}</span>
+              </div>
+              <button v-for="week in pickerWeeks" :key="week.start" type="button"
+                class="weekly-row calendar-grid" :class="{ selected: isWeekSelected(week) }"
+                :disabled="week.start > TODAY" :aria-pressed="isWeekSelected(week)"
+                :aria-label="`${week.start} to ${week.end}`" @click="pickWeek(week)">
+                <span v-for="day in week.days" :key="day.date" :class="{ outside: day.outside }">{{ day.day }}</span>
               </button>
             </div>
           </template>
@@ -771,7 +766,6 @@ function formatTime(time) {
           <!-- MONTHLY: months and years -->
           <template v-else>
             <div class="picker-head">
-              <strong>{{ pickerYear }}</strong>
               <button
                 type="button"
                 class="picker-year-arrow"
@@ -792,6 +786,7 @@ function formatTime(time) {
                   <path d="m15 18-6-6 6-6" />
                 </svg>
               </button>
+              <strong>{{ pickerYear }}</strong>
               <button
                 type="button"
                 class="picker-year-arrow"
@@ -865,7 +860,11 @@ function formatTime(time) {
         <svg
           viewBox="0 0 120 120"
           role="img"
-          :aria-label="`Adherence ${adherencePercent} percent`"
+          :aria-label="
+            totalCount
+              ? `Adherence ${adherencePercent} percent`
+              : 'No adherence data'
+          "
         >
           <circle
             cx="60"
@@ -890,14 +889,14 @@ function formatTime(time) {
             transform="rotate(-90 60 60)"
           />
           <text x="60" y="58" text-anchor="middle" class="donut-number">
-            {{ adherencePercent }}%
+            {{ totalCount ? adherencePercent + "%" : "—" }}
           </text>
           <text x="60" y="76" text-anchor="middle" class="donut-label">
             adherence
           </text>
         </svg>
       </div>
-      <p class="adherence-note">
+      <p v-if="totalCount" class="adherence-note">
         You took <strong>{{ takenCount }}</strong> of
         <strong>{{ totalCount }}</strong> scheduled
         {{ totalCount === 1 ? "dose" : "doses" }}.
@@ -1015,7 +1014,7 @@ function formatTime(time) {
       </p>
 
       <p v-if="!groupedHistory.length" class="empty-note">
-        No records for this filter.
+        No medication records yet.
       </p>
 
       <div
@@ -1212,7 +1211,7 @@ function formatTime(time) {
 .picker-head {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 6px;
   margin-bottom: 12px;
 }
@@ -1819,4 +1818,11 @@ select:focus-visible {
     transition: none !important;
   }
 }
+
+.weekly-calendar { display: grid; gap: 4px; }
+.weekly-row { width: 100%; border: 0; background: transparent; border-radius: 9px; min-height: 38px; align-items: center; padding: 4px 0; font: inherit; font-size: 12px; color: var(--text); cursor: pointer; }
+.weekly-row.selected { background: var(--lavender); color: var(--primary-dark); font-weight: 700; }
+.weekly-row:disabled { opacity: .35; cursor: not-allowed; }
+.weekly-row .outside { opacity: .5; }
+.picker-head strong { flex: 1; text-align: center; }
 </style>
