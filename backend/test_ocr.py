@@ -5,7 +5,7 @@ from backend.services.ocr_service import extract_medication_information
 
 
 # Locate the test image
-IMAGE_PATH = Path(__file__).parent / "test_images" / "amoxicillin.jpg"
+IMAGE_PATH = Path(__file__).parent / "test_images" / "real_one4.jpg"
 
 # Open and process the image
 with open(IMAGE_PATH, "rb") as image:

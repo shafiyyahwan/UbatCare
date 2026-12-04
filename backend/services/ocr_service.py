@@ -8,9 +8,40 @@ information extraction using the Gemini API.
 
 import json
 import re
+from datetime import datetime
 
 from backend.services.gemini_service import generate_image_content
 
+def validate_expiry_date(expiry_date):
+    """
+    Validate the extracted medicine expiry date.
+
+    Returns the original date if valid, otherwise None.
+    """
+
+    if not expiry_date or not isinstance(expiry_date, str):
+        return None
+
+    expiry_date = expiry_date.strip()
+
+    date_formats = [
+        "%d/%m/%Y",
+        "%m/%d/%Y",
+        "%Y-%m-%d",
+        "%d-%m-%Y",
+        "%m-%d-%Y",
+        "%b %Y",
+        "%B %Y"
+    ]
+
+    for date_format in date_formats:
+        try:
+            datetime.strptime(expiry_date, date_format)
+            return expiry_date
+        except ValueError:
+            continue
+
+    return None
 
 def extract_medication_information(image):
     """
@@ -28,57 +59,63 @@ def extract_medication_information(image):
     You are an OCR assistant for UbatCare, a medication
     management platform.
 
-    Extract the following information from the medication
-    label image:
+    Extract the following information from the medication label:
+    medication_name, strength, quantity, manufacturer,
+    expiry_date, dosage_instruction and additional_instructions.
 
-    1. medication_name
-    2. strength
-    3. quantity
-    4. manufacturer
-    5. expiry_date
-    6. dosage_instruction
-    7. additional_instructions
+    MEDICATION INFORMATION
+    Identify the complete medication product name as printed
+    on the packaging or dispensing label. Preserve visible
+    generic or brand names, strength when part of the product
+    name, formulation (such as Tablets, Capsules or Cap), and
+    identifiers such as IP, BP, USP or (ACC). For example, 
+    "VERAPAMIL ER 240 MG TABLET". Do not omit the strength if 
+    it appears within the printed medication name.
 
-    Important instructions:
-    - Extract only information clearly visible in the image.
-    - Preserve the complete printed medication name,
-      including words such as Tablets, IP, BP or USP.
-    - Extract the strength exactly as printed.
-    - Extract quantity only if explicitly stated.
-    - Extract the company explicitly identified by "Manufactured by"
-      as the manufacturer.
-    - If both "Manufactured for" and "Manufactured by" appear,
-      prioritise "Manufactured by".
-    - Do not confuse distributors, marketing companies, or
-      companies listed under "Manufactured for" with the manufacturer.
-    - If the manufacturer cannot be identified clearly, return null.
+    Extract the strength and quantity exactly as printed.
+    Quantity should only be extracted when explicitly stated.
+    Do not shorten, paraphrase or replace the medication name
+    with generic descriptions such as "Medicine", "Medication"
+    or "Drug". If the printed name is a placeholder such as
+    "XX MG TABLETS", preserve it exactly. If the name cannot
+    be identified, return null rather than guessing.
 
-    - Extract the medicine's expiry date only when clearly
-      identified as its expiry or use-by date.
-    - Do not use filled dates or prescription refill deadlines
-      as the medicine's expiry date.
-    - If the medicine's expiry date is unclear or not visible,
-      return null.
+    MANUFACTURER
+    Extract the company explicitly identified by "Manufactured
+    by". If both "Manufactured for" and "Manufactured by"
+    appear, prioritise "Manufactured by". Do not confuse
+    distributors, marketing companies or companies listed
+    under "Manufactured for" with the manufacturer. If unclear,
+    return null.
 
-    - Preserve the prescribed dosage instructions exactly as printed.
-    - Dosage instructions include the amount, frequency, route
-      and prescribed timing of taking the medicine.
-    - Extract separate directions and warnings, such as
-      "Take with food", "Take before eating" or
-      "May cause drowsiness", under additional_instructions.
-    - Do not combine additional directions or warnings with
-      the main dosage instruction unless they are printed
-      together as one instruction.
-    - If no additional directions or warnings are visible,
-      return null.
+    EXPIRY DATE
+    Extract the medicine's expiry date only when clearly
+    identified by labels such as "EXP", "Expiry Date" or
+    "Use By". Do not confuse it with filled dates or
+    prescription refill deadlines. If the expiry date is
+    missing, unclear or invalid, return null.
 
-    - Do not guess, assume, or invent missing information.
-    - If information is missing or unclear, return null.
-    - Do not create or recommend dosage instructions.
-    - Do not provide medical advice.
-    - Do not interpret or modify the printed instructions.
-    - Return a valid JSON object only.
-    - Do not include Markdown code fences or explanations.
+    DOSAGE AND ADDITIONAL INSTRUCTIONS
+    Preserve the prescribed dosage instructions exactly as
+    printed, including the amount, frequency, route and timing.
+
+    Extract other printed directions and warnings, such as
+    "Take with food", "Take before eating" or
+    "May cause drowsiness", under additional_instructions.
+    Keep these separate from the main dosage instruction.
+    Do not include general descriptions about the medication,
+    such as the condition it is prescribed for.
+    If no additional directions or warnings are visible,
+    return null.
+
+    GENERAL RULES
+    Extract only information clearly visible in the image.
+    Do not guess, assume, invent, interpret or modify any
+    missing information or printed instructions.
+    Do not create or recommend dosage instructions.
+    Do not provide medical advice.
+    Return a valid JSON object only, without Markdown
+    code fences or additional explanations.
 
     Use this exact JSON structure:
 
@@ -92,6 +129,7 @@ def extract_medication_information(image):
         "additional_instructions": null
     }
     """
+
 
     # Read the image
     image_bytes = image.read()
@@ -150,6 +188,11 @@ def extract_medication_information(image):
         for field in required_fields:
             if field not in extracted_information:
                 extracted_information[field] = None
+
+        # Validate the extracted expiry date
+        extracted_information["expiry_date"] = validate_expiry_date(
+            extracted_information.get("expiry_date")
+        )
 
         return extracted_information
 
