@@ -5,8 +5,10 @@ import { computed, ref } from "vue";
 /* Medication records — connect to Firebase when ready. */
 const doseRecords = [];
 
+/* Timezone-safe local date formatter: always builds YYYY-MM-DD from
+   local-time components, never from UTC (toISOString) values. */
 function localDate(d = new Date()) {
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 /* ---------- Overview: calendar period filter ---------- */
@@ -84,7 +86,10 @@ function pickMonth(month, year) {
 
 // A month is future when it starts after today (calendar-date comparison).
 function isMonthInFuture(year, month) {
-  return localDate(new Date(year, month - 1, 1)) > TODAY;
+  const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
+  const { start } = overviewRange.value;
+  const anchorStart = `${year}-${String(month).padStart(2, "0")}`;
+  return monthStart > TODAY && anchorStart !== start.slice(0, 7);
 }
 
 // A date is future when it is after today (calendar-date comparison).
@@ -101,7 +106,7 @@ function isDateSelected(date) {
 
 /* ---------- Daily picker: month grid ---------- */
 
-const pickerWeekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const pickerWeekdayLabels = ["M", "T", "W", "T", "F", "S", "S"];
 
 // Calendar grid (Mondays first) for the picker's browsed month.
 const pickerCalendar = computed(() => {
@@ -136,21 +141,29 @@ const pickerMonthTitle = computed(() =>
   ),
 );
 
-/* ---------- Weekly picker: week ranges ---------- */
+/* ---------- Weekly picker: weekly calendar ---------- */
 
-// Weekly calendar: select an entire Monday–Sunday row.
+// Weekly calendar built from the month grid: each row is one
+// Monday–Sunday week; selecting any date selects the whole row.
 const pickerWeeks = computed(() => {
   const cells = pickerCalendar.value;
   const weeks = [];
   for (let i = 0; i < cells.length; i += 7) {
     const days = cells.slice(i, i + 7);
-    if (days.every(day => day.outside)) continue;
+    if (days.every((day) => day.outside)) continue;
+
     const start = days[0].date;
     const end = days[6].date;
-    weeks.push({ start, end, days, current: start <= TODAY && TODAY <= end });
+    weeks.push({
+      start,
+      end,
+      days,
+      current: start <= TODAY && TODAY <= end,
+    });
   }
   return weeks;
 });
+
 function isWeekSelected(week) {
   return week.start === overviewRange.value.start;
 }
@@ -179,7 +192,7 @@ const overviewRange = computed(() => {
   };
 });
 
-// Human-readable label for the period, e.g. "Today" or "December 2026".
+// Human-readable label for the period, e.g. "Today" or "Dec 2026".
 const periodLabel = computed(() => {
   const { start, end } = overviewRange.value;
   const fmt = (dateStr, opts) =>
@@ -209,11 +222,10 @@ function isSameCalendarDate(a, b) {
 // Compares calendar dates (YYYY-MM-DD), never timestamps.
 const canGoNext = computed(() => {
   const { start, end } = overviewRange.value;
-  return end < TODAY;
+  return !(TODAY >= start && TODAY <= end);
 });
 
 function shiftPeriod(direction) {
-  if (direction > 0 && !canGoNext.value) return;
   const anchor = new Date(periodAnchor.value + "T00:00:00");
   const iso = (d) => localDate(d);
 
@@ -258,7 +270,6 @@ const overviewRecords = computed(() => {
 
   return doseRecords.filter(
     (r) =>
-      r.status !== "upcoming" &&
       r.date >= start &&
       r.date <= end &&
       (selectedMed.value === "all" || r.med === selectedMed.value),
@@ -271,7 +282,6 @@ const intakeRecords = computed(() => {
 
   return doseRecords.filter(
     (r) =>
-      r.status !== "upcoming" &&
       r.date >= start &&
       r.date <= end &&
       (selectedMed.value === "all" || r.med === selectedMed.value),
@@ -649,7 +659,8 @@ function formatTime(time) {
                 class="picker-year-arrow"
                 aria-label="Next month"
                 :disabled="
-                  isMonthInFuture(pickerYear, pickerMonth + 1) || (pickerYear === currentYear && pickerMonth >= Number(TODAY.slice(5, 7)))
+                  pickerYear >= currentYear &&
+                  pickerMonth === Number(TODAY.slice(5, 7))
                 "
                 @click="shiftPickerMonth(1)"
               >
@@ -699,7 +710,7 @@ function formatTime(time) {
             </div>
           </template>
 
-          <!-- WEEKLY: week ranges -->
+          <!-- WEEKLY: weekly calendar, select whole Monday–Sunday rows -->
           <template v-else-if="periodType === 'weekly'">
             <div class="picker-head">
               <button
@@ -752,13 +763,34 @@ function formatTime(time) {
 
             <div class="weekly-calendar">
               <div class="calendar-grid">
-                <span v-for="label in pickerWeekdayLabels" :key="label" class="calendar-weekday">{{ label }}</span>
+                <span
+                  v-for="(label, index) in pickerWeekdayLabels"
+                  :key="index"
+                  class="calendar-weekday"
+                  aria-hidden="true"
+                >
+                  {{ label }}
+                </span>
               </div>
-              <button v-for="week in pickerWeeks" :key="week.start" type="button"
-                class="weekly-row calendar-grid" :class="{ selected: isWeekSelected(week) }"
-                :disabled="week.start > TODAY" :aria-pressed="isWeekSelected(week)"
-                :aria-label="`${week.start} to ${week.end}`" @click="pickWeek(week)">
-                <span v-for="day in week.days" :key="day.date" :class="{ outside: day.outside }">{{ day.day }}</span>
+
+              <button
+                v-for="week in pickerWeeks"
+                :key="week.start"
+                type="button"
+                class="weekly-row calendar-grid"
+                :class="{ selected: isWeekSelected(week) }"
+                :disabled="week.start > TODAY"
+                :aria-pressed="isWeekSelected(week)"
+                :aria-label="`Week ${week.start} to ${week.end}`"
+                @click="pickWeek(week)"
+              >
+                <span
+                  v-for="day in week.days"
+                  :key="day.date"
+                  :class="{ outside: day.outside }"
+                >
+                  {{ day.day }}
+                </span>
               </button>
             </div>
           </template>
@@ -786,7 +818,9 @@ function formatTime(time) {
                   <path d="m15 18-6-6 6-6" />
                 </svg>
               </button>
+
               <strong>{{ pickerYear }}</strong>
+
               <button
                 type="button"
                 class="picker-year-arrow"
@@ -1211,12 +1245,14 @@ function formatTime(time) {
 .picker-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 6px;
   margin-bottom: 12px;
 }
 
 .picker-head strong {
+  flex: 1;
+  text-align: center;
   font-size: 15px;
   color: var(--text);
 }
@@ -1326,59 +1362,41 @@ function formatTime(time) {
   color: #b9aed0;
 }
 
-/* Weekly picker: week ranges */
+/* Weekly picker: weekly calendar */
 
-.week-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 250px;
-  overflow-y: auto;
+.weekly-calendar {
+  display: grid;
+  gap: 4px;
 }
 
-.week-option {
-  display: flex;
+.weekly-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: 9px;
+  min-height: 38px;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1.5px solid var(--border);
-  border-radius: 10px;
-  background: white;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 12px;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  text-align: left;
   cursor: pointer;
-  transition: 0.15s ease;
 }
 
-.week-option:hover:not(.selected) {
-  border-color: var(--primary);
+.weekly-row:hover:not(:disabled):not(.selected) {
   background: var(--lavender);
 }
 
-.week-option.selected {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: white;
-  font-weight: 600;
-}
-
-.week-current-tag {
-  flex-shrink: 0;
-  padding: 4px 8px;
-  border-radius: 999px;
+.weekly-row.selected {
   background: var(--lavender);
   color: var(--primary-dark);
-  font-size: 10px;
   font-weight: 700;
+  box-shadow: inset 0 0 0 2px var(--primary);
 }
 
-.week-option.selected .week-current-tag {
-  background: rgba(255, 255, 255, 0.25);
-  color: white;
+.weekly-row:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* Intake history scope note */
@@ -1818,11 +1836,4 @@ select:focus-visible {
     transition: none !important;
   }
 }
-
-.weekly-calendar { display: grid; gap: 4px; }
-.weekly-row { width: 100%; border: 0; background: transparent; border-radius: 9px; min-height: 38px; align-items: center; padding: 4px 0; font: inherit; font-size: 12px; color: var(--text); cursor: pointer; }
-.weekly-row.selected { background: var(--lavender); color: var(--primary-dark); font-weight: 700; }
-.weekly-row:disabled { opacity: .35; cursor: not-allowed; }
-.weekly-row .outside { opacity: .5; }
-.picker-head strong { flex: 1; text-align: center; }
 </style>
