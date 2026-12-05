@@ -6,6 +6,7 @@ import { doc, getDoc } from "firebase/firestore";
 import elderlyWoman from "../../assets/elderly-woman.png";
 import Profile from "./Profile.vue";
 import History from "./History.vue";
+import ScanMedicine from "./ScanMedicine.vue";
 import { auth, db } from "../../firebase";
 
 const router = useRouter();
@@ -289,6 +290,45 @@ function markTaken(id) {
 /* ---------- Navigation ---------- */
 
 const activeTab = ref("home");
+
+/* ---------- Add medicine (scan or manual) ---------- */
+
+const showAddSheet = ref(false);
+const showScan = ref(false);
+const scanManual = ref(false);
+
+function startScan() {
+  showAddSheet.value = false;
+  scanManual.value = false;
+  showScan.value = true;
+}
+
+function startManual() {
+  showAddSheet.value = false;
+  scanManual.value = true;
+  showScan.value = true;
+}
+
+// Called after the user confirms the reviewed details
+function handleScanSaved(data) {
+  const hour = Number(data.time.split(":")[0]);
+
+  meds.value.push({
+    id: Date.now(),
+    name: data.medication_name,
+    dosage: [data.strength, data.quantity].filter(Boolean).join(" · ") || "—",
+    time: data.time,
+    period: hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Night",
+    taken: false,
+    takenAt: null,
+    purpose: data.dosage_instruction || "",
+    ocr: data, // all seven reviewed fields, ready for Firebase later
+  });
+
+  showScan.value = false;
+  activeTab.value = "medicines";
+  // TODO: save `data` to Firebase using your teammates' saving function
+}
 
 function handleLogout() {
   signOut(auth)
@@ -625,6 +665,14 @@ const navItems = [
           >
             View all
           </button>
+          <button
+            v-else
+            class="add-btn"
+            type="button"
+            @click="showAddSheet = true"
+          >
+            + Add
+          </button>
         </div>
 
         <div class="med-list">
@@ -705,6 +753,39 @@ const navItems = [
         </button>
       </div>
     </div>
+
+    <!-- Add medicine bottom sheet -->
+    <div
+      v-if="showAddSheet"
+      class="sheet-overlay"
+      @click.self="showAddSheet = false"
+    >
+      <div class="sheet" role="dialog" aria-label="Add medicine">
+        <h2>Add medicine</h2>
+        <p>Scanning the label is the fastest way.</p>
+        <button class="sheet-primary" type="button" @click="startScan">
+          Scan label
+        </button>
+        <button class="sheet-secondary" type="button" @click="startManual">
+          Enter manually
+        </button>
+        <button
+          class="sheet-cancel"
+          type="button"
+          @click="showAddSheet = false"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+
+    <ScanMedicine
+      v-if="showScan"
+      :manual="scanManual"
+      @close="showScan = false"
+      @saved="handleScanSaved"
+    />
+
     <!-- Fixed bottom navigation -->
     <nav class="bottom-nav" aria-label="Main navigation">
       <button
@@ -765,6 +846,7 @@ const navItems = [
 /* ---------- Layout ---------- */
 
 .dashboard {
+  position: relative;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -1360,4 +1442,65 @@ button:focus-visible {
   opacity: 0.45;
 }
 
+/* ---------- Add medicine button and bottom sheet ---------- */
+.add-btn {
+  border: 0;
+  border-radius: 12px;
+  padding: 10px 14px;
+  min-height: 44px;
+  background: var(--lavender);
+  color: var(--primary-dark);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sheet-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-end;
+  background: #0006;
+}
+.sheet {
+  width: 100%;
+  padding: 22px 18px 26px;
+  border-radius: 26px 26px 0 0;
+  background: var(--background);
+  box-sizing: border-box;
+}
+.sheet h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  color: var(--text);
+}
+.sheet p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.sheet button {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 16px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sheet-primary {
+  background: #8b5cc7;
+  color: white;
+}
+.sheet-secondary {
+  background: var(--lavender);
+  color: var(--primary-dark);
+}
+.sheet-cancel {
+  background: transparent;
+  color: var(--muted);
+}
 </style>
