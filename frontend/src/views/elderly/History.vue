@@ -1113,6 +1113,14 @@ function formatTime(time) {
 <style scoped>
 /* ---------- Page ---------- */
 
+.tab-page {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 16px;
+}
+
+
 .tab-page h1 {
   margin: 0 0 10px;
   font-size: 23px;
@@ -1607,6 +1615,8 @@ function formatTime(time) {
 .bar-col {
   height: 100%;
   width: 16px;
+  min-width: 0;
+  flex-shrink: 1;
   display: flex;
   align-items: flex-end;
 }

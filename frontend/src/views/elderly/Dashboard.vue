@@ -1,12 +1,10 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
-import { signOut, onAuthStateChanged } from "firebase/auth";
+import { useMedication } from "../../composables/useMedication";
+import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import elderlyWoman from "../../assets/elderly-woman.png";
-import Profile from "./Profile.vue";
-import History from "./History.vue";
-import ScanMedicine from "./ScanMedicine.vue";
 import { auth, db } from "../../firebase";
 
 const router = useRouter();
@@ -66,66 +64,48 @@ const currentDate = computed(() =>
   }),
 );
 
-/* ---------- Mock medication data ---------- */
+/* ---------- Medication data ---------- */
 
-const meds = ref([
-  {
-    id: 1,
-    name: "Medication A",
-    dosage: "500 mg · 1 tablet",
-    time: "08:00",
-    period: "Morning",
-    taken: true,
-    takenAt: null,
-    purpose: "Ubat kencing manis",
-  },
-  {
-    id: 5,
-    name: "Medication E",
-    dosage: "1 capsule",
-    time: "08:00",
-    period: "Morning",
-    taken: true,
-    takenAt: null,
-    purpose: "Vitamin supplement",
-  },
-  {
-    id: 2,
-    name: "Medication B",
-    dosage: "5 mg · 1 tablet",
-    time: "10:00",
-    period: "Morning",
-    taken: true,
-    takenAt: null,
-    purpose: "Ubat darah tinggi",
-  },
-  {
-    id: 3,
-    name: "Medication C",
-    dosage: "10 mg · 1 tablet",
-    time: "15:00",
-    period: "Afternoon",
-    taken: false,
-    takenAt: null,
-    purpose: "Ubat kolesterol",
-  },
-  {
-    id: 4,
-    name: "Medication D",
-    dosage: "1 capsule",
-    time: "20:00",
-    period: "Night",
-    taken: false,
-    takenAt: null,
-    purpose: "Vitamin supplement",
-  },
-]);
+// One medicine object may carry several scheduled times.
+const { meds, intake } = useMedication();
+
+// Intake records are stored separately, keyed "medId|time", so
+// editing or deleting medicines keeps previous intake history.
+
+
+function intakeKey(medId, time) {
+  return `${medId}|${time}`;
+}
 
 /* ---------- Medication progress ---------- */
 
-const totalCount = computed(() => meds.value.length);
+// Flat dose list derived from medicines + intake records.
+const doses = computed(() =>
+  meds.value.flatMap((med) =>
+    med.times.map((time) => {
+      const hour = Number(time.split(":")[0]);
+      const record = intake[intakeKey(med.id, time)] || {};
 
-const takenCount = computed(() => meds.value.filter((med) => med.taken).length);
+      return {
+        id: med.id,
+        key: intakeKey(med.id, time),
+        name: med.name,
+        purpose: med.purpose,
+        dosage: [med.strength, med.quantity].filter(Boolean).join(" · ") || "—",
+        time,
+        period: hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Night",
+        taken: !!record.taken,
+        takenAt: record.takenAt || null,
+      };
+    }),
+  ),
+);
+
+const totalCount = computed(() => doses.value.length);
+
+const takenCount = computed(
+  () => doses.value.filter((med) => med.taken).length,
+);
 
 const remainingCount = computed(() => totalCount.value - takenCount.value);
 
@@ -142,7 +122,7 @@ const dashOffset = computed(
 );
 
 const pendingDoses = computed(() =>
-  [...meds.value]
+  doses.value
     .filter((med) => !med.taken)
     .sort((a, b) => a.time.localeCompare(b.time)),
 );
@@ -210,14 +190,8 @@ const timeline = computed(() =>
   ["Morning", "Afternoon", "Night"]
     .map((period) => ({
       period,
-      doses: [...meds.value]
-        .filter((med) => {
-          const hour = Number(med.time.split(":")[0]);
-          return (
-            (hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Night") ===
-            period
-          );
-        })
+      doses: doses.value
+        .filter((med) => med.period === period)
         .sort((a, b) => a.time.localeCompare(b.time)),
     }))
     .filter((group) => group.doses.length),
@@ -238,14 +212,13 @@ function groupState(group) {
 function toggleDose(med) {
   if (med.taken) {
     if (window.confirm("Remove this intake record?")) {
-      med.taken = false;
-      med.takenAt = null;
+      delete intake[med.key];
     }
   } else if (
     isDue(med.time) &&
     window.confirm("Confirm this dose has already been taken?")
   )
-    markTaken(med.id);
+    markTaken(med.key);
 }
 function toggleAll(group) {
   if (groupState(group) === "checked") return;
@@ -258,7 +231,7 @@ function toggleAll(group) {
         " due, unrecorded doses in this group have actually been taken?",
     )
   ) {
-    due.forEach((m) => markTaken(m.id));
+    due.forEach((m) => markTaken(m.key));
   }
 }
 function isDue(time) {
@@ -278,78 +251,18 @@ function formatTime(time) {
   return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${period}`;
 }
 
-function markTaken(id) {
-  const med = meds.value.find((item) => item.id === id);
-
-  if (med && !med.taken && isDue(med.time)) {
-    med.takenAt = new Date().toISOString();
-    med.taken = true;
+function markTaken(key) {
+  if (!intake[key] && isDue(key.split("|")[1])) {
+    intake[key] = { taken: true, takenAt: new Date().toISOString() };
   }
 }
 
-/* ---------- Navigation ---------- */
-
-const activeTab = ref("home");
-
-/* ---------- Add medicine (scan or manual) ---------- */
-
-const showAddSheet = ref(false);
-const showScan = ref(false);
-const scanManual = ref(false);
-
-function startScan() {
-  showAddSheet.value = false;
-  scanManual.value = false;
-  showScan.value = true;
-}
-
-function startManual() {
-  showAddSheet.value = false;
-  scanManual.value = true;
-  showScan.value = true;
-}
-
-// Called after the user confirms the reviewed details
-function handleScanSaved(data) {
-  const hour = Number(data.time.split(":")[0]);
-
-  meds.value.push({
-    id: Date.now(),
-    name: data.medication_name,
-    dosage: [data.strength, data.quantity].filter(Boolean).join(" · ") || "—",
-    time: data.time,
-    period: hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Night",
-    taken: false,
-    takenAt: null,
-    purpose: data.dosage_instruction || "",
-    ocr: data, // all seven reviewed fields, ready for Firebase later
-  });
-
-  showScan.value = false;
-  activeTab.value = "medicines";
-  // TODO: save `data` to Firebase using your teammates' saving function
-}
-
-function handleLogout() {
-  signOut(auth)
-    .then(() => router.push("/login"))
-    .catch(() => router.push("/login"));
-}
-
-const navItems = [
-  { id: "home", label: "Home" },
-  { id: "medicines", label: "Medicines" },
-  { id: "history", label: "History" },
-  { id: "profile", label: "Profile" },
-];
 </script>
 
 <template>
   <div class="dashboard">
     <!-- Scrollable content -->
     <main class="dash-scroll">
-      <!-- HOME TAB -->
-      <template v-if="activeTab === 'home'">
         <!-- Header -->
         <header class="header">
           <div>
@@ -361,7 +274,7 @@ const navItems = [
           <button
             class="avatar"
             aria-label="View profile"
-            @click="activeTab = 'profile'"
+            @click="router.push('/elderly/profile')"
           >
             {{ user.name.charAt(0) }}
           </button>
@@ -490,7 +403,7 @@ const navItems = [
         <section class="schedule">
           <div class="section-head">
             <h2>Today's Schedule</h2>
-            <button class="see-all" @click="activeTab = 'medicines'">
+            <button class="see-all" @click="router.push('/elderly/medicine')">
               View all
             </button>
           </div>
@@ -649,89 +562,6 @@ const navItems = [
             </article>
           </div>
         </section>
-      </template>
-
-      <!-- MEDICATION SCHEDULE -->
-      <section v-if="activeTab === 'medicines'" class="schedule">
-        <div class="section-head">
-          <h2>
-            {{ activeTab === "home" ? "Today's Schedule" : "My Medicines" }}
-          </h2>
-
-          <button
-            v-if="activeTab === 'home'"
-            class="see-all"
-            @click="activeTab = 'medicines'"
-          >
-            View all
-          </button>
-          <button
-            v-else
-            class="add-btn"
-            type="button"
-            @click="showAddSheet = true"
-          >
-            + Add
-          </button>
-        </div>
-
-        <div class="med-list">
-          <article v-for="med in meds" :key="med.id" class="med-card">
-            <div class="med-icon" :class="{ 'med-icon-taken': med.taken }">
-              <svg
-                width="23"
-                height="23"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <template v-if="med.taken">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="m8 12 3 3 5-6" />
-                </template>
-
-                <template v-else>
-                  <path
-                    d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z"
-                  />
-                  <path d="m8.5 8.5 7 7" />
-                </template>
-              </svg>
-            </div>
-
-            <div class="med-details">
-              <h3>{{ med.name }}</h3>
-              <p>{{ med.dosage }}</p>
-              <p class="med-time">
-                {{ formatTime(med.time) }}
-              </p>
-            </div>
-
-            <span
-              class="status"
-              :class="med.taken ? 'status-taken' : 'status-pending'"
-            >
-              {{ med.taken ? "Taken" : "Pending" }}
-            </span>
-          </article>
-        </div>
-      </section>
-
-      <!-- HISTORY TAB -->
-      <History v-if="activeTab === 'history'" />
-
-      <!-- PROFILE TAB -->
-      <Profile
-        v-if="activeTab === 'profile'"
-        :name="user.name"
-        :sound-enabled="soundEnabled"
-        @update:name="user.name = $event"
-        @toggle-sound="enableSound"
-        @logout="handleLogout"
-      />
     </main>
 
     <div
@@ -746,7 +576,6 @@ const navItems = [
         <button
           @click="
             duePopup = null;
-            activeTab = 'home';
           "
         >
           View schedule
@@ -754,91 +583,6 @@ const navItems = [
       </div>
     </div>
 
-    <!-- Add medicine bottom sheet -->
-    <div
-      v-if="showAddSheet"
-      class="sheet-overlay"
-      @click.self="showAddSheet = false"
-    >
-      <div class="sheet" role="dialog" aria-label="Add medicine">
-        <h2>Add medicine</h2>
-        <p>Scanning the label is the fastest way.</p>
-        <button class="sheet-primary" type="button" @click="startScan">
-          Scan label
-        </button>
-        <button class="sheet-secondary" type="button" @click="startManual">
-          Enter manually
-        </button>
-        <button
-          class="sheet-cancel"
-          type="button"
-          @click="showAddSheet = false"
-        >
-          Cancel
-        </button>
-      </div>
-    </div>
-
-    <ScanMedicine
-      v-if="showScan"
-      :manual="scanManual"
-      @close="showScan = false"
-      @saved="handleScanSaved"
-    />
-
-    <!-- Fixed bottom navigation -->
-    <nav class="bottom-nav" aria-label="Main navigation">
-      <button
-        v-for="item in navItems"
-        :key="item.id"
-        type="button"
-        class="nav-item"
-        :class="{ active: activeTab === item.id }"
-        :aria-current="activeTab === item.id ? 'page' : undefined"
-        @click="activeTab = item.id"
-      >
-        <div class="nav-icon">
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <!-- Home -->
-            <template v-if="item.id === 'home'">
-              <path d="m3 10 9-7 9 7" />
-              <path d="M5 9v12h14V9" />
-              <path d="M9 21v-7h6v7" />
-            </template>
-
-            <!-- Medicines -->
-            <template v-else-if="item.id === 'medicines'">
-              <path d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z" />
-              <path d="m8.5 8.5 7 7" />
-            </template>
-
-            <!-- History -->
-            <template v-else-if="item.id === 'history'">
-              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-              <path d="M3 3v5h5" />
-              <path d="M12 7v5l3 2" />
-            </template>
-
-            <!-- Profile -->
-            <template v-else>
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
-            </template>
-          </svg>
-        </div>
-
-        <span>{{ item.label }}</span>
-      </button>
-    </nav>
   </div>
 </template>
 
@@ -1083,39 +827,6 @@ const navItems = [
   cursor: pointer;
 }
 
-.med-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.med-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: white;
-}
-
-.med-icon {
-  width: 43px;
-  height: 43px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  background: var(--lavender);
-  color: var(--primary-dark);
-}
-
-.med-icon-taken {
-  background: #e5f6e9;
-  color: #258647;
-}
-
 .med-details {
   flex: 1;
   min-width: 0;
@@ -1133,125 +844,6 @@ const navItems = [
   margin: 3px 0 0;
   font-size: 12px;
   color: var(--muted);
-}
-
-.med-details .med-time {
-  color: var(--primary-dark);
-  font-weight: 500;
-}
-
-.status {
-  flex-shrink: 0;
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.status-taken {
-  background: #e5f6e9;
-  color: #258647;
-}
-
-.status-pending {
-  background: #fff2d9;
-  color: #986300;
-}
-
-/* ---------- Other tabs ---------- */
-
-.tab-page h1 {
-  margin: 0 0 10px;
-  font-size: 23px;
-  color: var(--text);
-}
-
-.page-description {
-  margin-bottom: 20px;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.profile-card {
-  margin-bottom: 16px;
-  padding: 22px;
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  background: white;
-  text-align: center;
-}
-
-.profile-avatar {
-  width: 75px;
-  height: 75px;
-  margin: 0 auto 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--lavender);
-  color: var(--primary-dark);
-  font-size: 30px;
-  font-weight: 600;
-}
-
-.profile-card h2 {
-  margin: 0;
-  font-size: 18px;
-}
-
-.profile-card p {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-/* ---------- Fixed bottom navbar ---------- */
-
-.bottom-nav {
-  flex-shrink: 0;
-  display: flex;
-  justify-content: space-around;
-  gap: 2px;
-  padding: 8px 6px;
-  background: white;
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -4px 18px rgba(112, 66, 173, 0.05);
-}
-
-.nav-item {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 0;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.nav-icon {
-  width: 48px;
-  height: 35px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  transition: 0.2s ease;
-}
-
-.nav-item.active {
-  color: var(--primary-dark);
-  font-weight: 600;
-}
-
-.nav-item.active .nav-icon {
-  background: var(--lavender);
 }
 
 /* ---------- Accessibility ---------- */
@@ -1440,67 +1032,5 @@ button:focus-visible {
 }
 .check-target:disabled .dose-check:not(.checked) {
   opacity: 0.45;
-}
-
-/* ---------- Add medicine button and bottom sheet ---------- */
-.add-btn {
-  border: 0;
-  border-radius: 12px;
-  padding: 10px 14px;
-  min-height: 44px;
-  background: var(--lavender);
-  color: var(--primary-dark);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.sheet-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: flex-end;
-  background: #0006;
-}
-.sheet {
-  width: 100%;
-  padding: 22px 18px 26px;
-  border-radius: 26px 26px 0 0;
-  background: var(--background);
-  box-sizing: border-box;
-}
-.sheet h2 {
-  margin: 0 0 4px;
-  font-size: 20px;
-  color: var(--text);
-}
-.sheet p {
-  margin: 0 0 14px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.sheet button {
-  width: 100%;
-  min-height: 52px;
-  margin-top: 8px;
-  border: 0;
-  border-radius: 16px;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.sheet-primary {
-  background: #8b5cc7;
-  color: white;
-}
-.sheet-secondary {
-  background: var(--lavender);
-  color: var(--primary-dark);
-}
-.sheet-cancel {
-  background: transparent;
-  color: var(--muted);
 }
 </style>

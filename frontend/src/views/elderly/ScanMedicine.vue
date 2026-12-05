@@ -1,6 +1,10 @@
-```vue
 <script setup>
 import { computed, reactive, ref, onUnmounted } from "vue";
+import { useRouter } from "vue-router";
+import { useMedication } from "../../composables/useMedication";
+
+const router = useRouter();
+const { addMedicine } = useMedication();
 
 /* ---------- Props and Events ---------- */
 
@@ -20,12 +24,9 @@ const API_BASE_URL = (
 const API_URL = `${API_BASE_URL}/api/ocr`;
 
 const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
+const SCAN_TIMEOUT_MS = 60000; // stop waiting after 60 seconds
 
-const ALLOWED_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-];
+const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 /* ---------- Field Definitions ---------- */
 
@@ -91,24 +92,16 @@ const galleryInput = ref(null);
 let controller = null;
 
 const fields = reactive(
-  Object.fromEntries(
-    fieldDefs.map(({ key }) => [key, ""])
-  )
+  Object.fromEntries(fieldDefs.map(({ key }) => [key, ""])),
 );
 
 /* ---------- Computed Properties ---------- */
 
-const isScanning = computed(
-  () => step.value === "processing"
-);
+const isScanning = computed(() => step.value === "processing");
 
-const canContinue = computed(
-  () => fields.medication_name.trim().length > 0
-);
+const canContinue = computed(() => fields.medication_name.trim().length > 0);
 
-const canSave = computed(
-  () => agree.value && !!takeTime.value
-);
+const canSave = computed(() => agree.value && !!takeTime.value);
 
 /* ---------- Field Helpers ---------- */
 
@@ -143,12 +136,8 @@ function onFileChosen(event) {
 
   fileError.value = "";
 
-  // Remove the previous image before processing a new selection.
-  clearImage();
-
   if (!ALLOWED_TYPES.includes(chosen.type)) {
-    fileError.value =
-      "Please choose a JPG, PNG or WEBP photo.";
+    fileError.value = "Please choose a JPG, PNG or WEBP photo.";
     return;
   }
 
@@ -158,6 +147,8 @@ function onFileChosen(event) {
     return;
   }
 
+  // Only replace the current photo once the new one is valid.
+  clearImage();
   file.value = chosen;
   previewUrl.value = URL.createObjectURL(chosen);
 }
@@ -173,9 +164,17 @@ async function scan() {
   const requestController = new AbortController();
   controller = requestController;
 
+  // Abort and show an error if the backend takes too long.
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    requestController.abort();
+  }, SCAN_TIMEOUT_MS);
+
   const formData = new FormData();
 
   // Flask expects the uploaded image under the field name "image".
+  // Do not set Content-Type: the browser adds the multipart boundary itself.
   formData.append("image", file.value);
 
   try {
@@ -207,21 +206,24 @@ async function scan() {
       step.value = "review";
     } else {
       errorMessage.value =
-        result?.message ||
-        "The label could not be read. Please try again.";
+        result?.message || "The label could not be read. Please try again.";
 
       step.value = "error";
     }
   } catch (error) {
-    if (error.name === "AbortError") {
+    // The user pressed Cancel: cancelScan() already changed the step.
+    if (error.name === "AbortError" && !timedOut) {
       return;
     }
 
-    errorMessage.value =
-      "Cannot reach the scanning service. Check your connection and try again.";
+    errorMessage.value = timedOut
+      ? "Scanning is taking too long. Please try again."
+      : "Cannot reach the scanning service. Check your connection and try again.";
 
     step.value = "error";
   } finally {
+    clearTimeout(timeoutId);
+
     // Only clear the controller belonging to this request.
     if (controller === requestController) {
       controller = null;
@@ -271,27 +273,46 @@ function toConfirm() {
 function back() {
   if (step.value === "confirm") {
     step.value = "review";
+  } else if (step.value === "review" && previewUrl.value) {
+    // Return to the photo screen without losing the photo.
+    step.value = "capture";
   } else {
-    emit("close");
+    router.push("/elderly/medicine");
   }
 }
 
 /* ---------- Save Medicine ---------- */
 
 function save() {
-  if (!canSave.value || !canContinue.value) return;
+  if (!canSave.value) return;
 
-  const data = {};
-
-  fieldDefs.forEach(({ key }) => {
-    data[key] = getFieldValue(key);
+  addMedicine({
+    id: Date.now(),
+    name: fields.medication_name.trim(),
+    strength: fields.strength || "",
+    purpose: "",
+    quantity: "",
+    meal_instruction: "",
+    dosage_instruction: fields.dosage_instruction || "",
+    additional_instructions: fields.additional_instructions || "",
+    frequency: null,
+    times: [],
+    more: {
+      quantity_supplied: fields.quantity || "",
+      medicine_source: fields.manufacturer || "",
+      expiry_date: fields.expiry_date || "",
+      additional_notes: "",
+    },
+    source: "ocr",
+    status: "draft",
+    remindersEnabled: false,
+    ocr: {
+      ...fields,
+      time: takeTime.value
+    }
   });
 
-  // Send confirmed information to the parent component.
-  emit("saved", {
-    ...data,
-    time: takeTime.value,
-  });
+  router.push("/elderly/medicine");
 }
 
 /* ---------- Cleanup ---------- */
@@ -305,11 +326,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div
-    class="scan-page"
-    role="dialog"
-    aria-label="Add medicine"
-  >
+  <div class="scan-page" role="dialog" aria-label="Add medicine">
     <!-- Header -->
     <header class="scan-top">
       <button
@@ -335,9 +352,7 @@ onUnmounted(() => {
 
       <h1>
         {{
-          step === "capture" ||
-          step === "processing" ||
-          step === "error"
+          step === "capture" || step === "processing" || step === "error"
             ? "Scan medicine label"
             : step === "review"
               ? "Check the details"
@@ -347,18 +362,14 @@ onUnmounted(() => {
     </header>
 
     <main class="scan-body">
-
       <!-- 1. CAPTURE -->
       <template v-if="step === 'capture'">
         <p class="lead">
-          Place the label inside the frame, then check the
-          photo before scanning.
+          Place the label inside the frame, then check the photo before
+          scanning.
         </p>
 
-        <div
-          class="photo-frame"
-          :class="{ filled: previewUrl }"
-        >
+        <div class="photo-frame" :class="{ filled: previewUrl }">
           <img
             v-if="previewUrl"
             :src="previewUrl"
@@ -371,11 +382,7 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <p
-          v-if="fileError"
-          class="msg-error"
-          role="alert"
-        >
+        <p v-if="fileError" class="msg-error" role="alert">
           {{ fileError }}
         </p>
 
@@ -384,6 +391,8 @@ onUnmounted(() => {
           <li>Hold steady so the text is sharp</li>
           <li>JPG, PNG or WEBP, up to 10 MB</li>
         </ul>
+
+        <p class="privacy">Your photo is only used to read the label.</p>
 
         <div class="btn-row">
           <button
@@ -429,11 +438,7 @@ onUnmounted(() => {
           Scan label
         </button>
 
-        <button
-          class="btn btn-text"
-          type="button"
-          @click="goManual"
-        >
+        <button class="btn btn-text" type="button" @click="goManual">
           Enter details manually
         </button>
       </template>
@@ -441,24 +446,14 @@ onUnmounted(() => {
       <!-- 2. PROCESSING -->
       <template v-else-if="step === 'processing'">
         <div class="center-block">
-          <div
-            class="spinner"
-            role="status"
-            aria-label="Loading"
-          ></div>
+          <div class="spinner" role="status" aria-label="Loading"></div>
 
           <h2>Scanning medication information…</h2>
 
-          <p class="lead">
-            This can take a few seconds.
-          </p>
+          <p class="lead">This can take a few seconds.</p>
         </div>
 
-        <button
-          class="btn btn-text"
-          type="button"
-          @click="cancelScan"
-        >
+        <button class="btn btn-text" type="button" @click="cancelScan">
           Cancel
         </button>
       </template>
@@ -468,27 +463,16 @@ onUnmounted(() => {
         <div class="center-block">
           <h2>We couldn't read the label</h2>
 
-          <p
-            class="msg-error"
-            role="alert"
-          >
+          <p class="msg-error" role="alert">
             {{ errorMessage }}
           </p>
         </div>
 
-        <button
-          class="btn btn-main"
-          type="button"
-          @click="step = 'capture'"
-        >
+        <button class="btn btn-main" type="button" @click="step = 'capture'">
           Try again
         </button>
 
-        <button
-          class="btn btn-soft"
-          type="button"
-          @click="goManual"
-        >
+        <button class="btn btn-soft" type="button" @click="goManual">
           Enter details manually
         </button>
       </template>
@@ -496,8 +480,8 @@ onUnmounted(() => {
       <!-- 4. REVIEW -->
       <template v-else-if="step === 'review'">
         <p class="lead">
-          Compare with your label and fix anything that is
-          wrong. Empty boxes were not found on the label.
+          Compare with your label and fix anything that is wrong. Empty boxes
+          were not found on the label.
         </p>
 
         <button
@@ -506,14 +490,9 @@ onUnmounted(() => {
           type="button"
           @click="showZoom = true"
         >
-          <img
-            :src="previewUrl"
-            alt="Your label photo"
-          />
+          <img :src="previewUrl" alt="Your label photo" />
 
-          <span>
-            Your photo. Tap to zoom and compare.
-          </span>
+          <span>Your photo. Tap to zoom and compare.</span>
         </button>
 
         <div
@@ -528,15 +507,8 @@ onUnmounted(() => {
               <em v-if="f.required">(required)</em>
             </span>
 
-            <span
-              class="tag"
-              :class="{ ok: !isMissing(f.key) }"
-            >
-              {{
-                isMissing(f.key)
-                  ? "Please check"
-                  : "Information provided"
-              }}
+            <span class="tag" :class="{ ok: !isMissing(f.key) }">
+              {{ isMissing(f.key) ? "Please check" : "Information provided" }}
             </span>
           </label>
 
@@ -561,10 +533,7 @@ onUnmounted(() => {
           />
         </div>
 
-        <p
-          v-if="!canContinue"
-          class="hint"
-        >
+        <p v-if="!canContinue" class="hint">
           Enter the medicine name to continue.
         </p>
 
@@ -577,38 +546,21 @@ onUnmounted(() => {
           Continue
         </button>
 
-        <button
-          class="btn btn-soft"
-          type="button"
-          @click="rescan"
-        >
-          {{
-            previewUrl
-              ? "Rescan with a new photo"
-              : "Scan a label instead"
-          }}
+        <button class="btn btn-soft" type="button" @click="rescan">
+          {{ previewUrl ? "Rescan with a new photo" : "Scan a label instead" }}
         </button>
       </template>
 
       <!-- 5. CONFIRM -->
       <template v-else-if="step === 'confirm'">
-        <p class="lead">
-          Check the final details before saving.
-        </p>
+        <p class="lead">Check the final details before saving.</p>
 
         <dl class="summary">
-          <template
-            v-for="f in fieldDefs"
-            :key="f.key"
-          >
+          <template v-for="f in fieldDefs" :key="f.key">
             <dt>{{ f.label }}</dt>
 
             <dd :class="{ na: isMissing(f.key) }">
-              {{
-                isMissing(f.key)
-                  ? "Not provided"
-                  : fields[f.key]
-              }}
+              {{ isMissing(f.key) ? "Not provided" : fields[f.key] }}
             </dd>
           </template>
         </dl>
@@ -618,22 +570,13 @@ onUnmounted(() => {
             <span>Time to take it</span>
           </label>
 
-          <input
-            id="take-time"
-            v-model="takeTime"
-            type="time"
-          />
+          <input id="take-time" v-model="takeTime" type="time" />
         </div>
 
         <label class="agree">
-          <input
-            v-model="agree"
-            type="checkbox"
-          />
+          <input v-model="agree" type="checkbox" />
 
-          <span>
-            I checked these details against my medicine label.
-          </span>
+          <span>I checked these details against my medicine label.</span>
         </label>
 
         <button
@@ -645,26 +588,15 @@ onUnmounted(() => {
           Save medicine
         </button>
 
-        <button
-          class="btn btn-soft"
-          type="button"
-          @click="step = 'review'"
-        >
+        <button class="btn btn-soft" type="button" @click="step = 'review'">
           Back to edit
         </button>
       </template>
     </main>
 
     <!-- Photo Zoom -->
-    <div
-      v-if="showZoom"
-      class="zoom"
-      @click="showZoom = false"
-    >
-      <img
-        :src="previewUrl"
-        alt="Zoomed label photo"
-      />
+    <div v-if="showZoom" class="zoom" @click="showZoom = false">
+      <img :src="previewUrl" alt="Zoomed label photo" />
 
       <button
         class="btn btn-main zoom-close"
@@ -679,13 +611,16 @@ onUnmounted(() => {
 
 <style scoped>
 .scan-page {
-  position: absolute;
-  inset: 0;
-  z-index: 110;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background: var(--background);
-  color: var(--text);
+  font-family: Poppins, sans-serif;
+  box-sizing: border-box;
 }
 
 /* Header */
@@ -699,8 +634,9 @@ onUnmounted(() => {
 
 .scan-top h1 {
   margin: 0;
-  font-size: 19px;
-  font-weight: 700;
+  font-size: 23px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .back-btn {
@@ -724,7 +660,9 @@ onUnmounted(() => {
   flex-direction: column;
   padding: 6px 16px 24px;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: none;
+  box-sizing: border-box;
 }
 
 .scan-body::-webkit-scrollbar {
@@ -771,10 +709,16 @@ onUnmounted(() => {
 }
 
 .tips {
-  margin: 4px 0 14px;
+  margin: 4px 0 8px;
   padding-left: 18px;
   font-size: 12px;
   line-height: 1.7;
+  color: var(--muted);
+}
+
+.privacy {
+  margin: 0 0 12px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
@@ -1037,4 +981,3 @@ textarea:focus-visible {
   margin-top: 0;
 }
 </style>
-```

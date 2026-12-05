@@ -415,42 +415,98 @@ const toggles = [
   </div>
 </template>
 <style scoped>
+
 .profile-page,
 .uc-sheet {
   --purple: #8965b6;
   --ink: #30233f;
-  font-family: inherit;
-  color: var(--ink);
+  font-family: "Poppins", sans-serif;
+  font-size: 14px;
+  color: var(--text, #30233f);
   box-sizing: border-box;
 }
+
+.profile-page.uc-profile-content {
+  position: relative;
+  inset: auto;
+  display: block;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 0 16px 16px;
+  overflow: visible;
+  background: transparent;
+}
+
 .profile-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
-h1 {
-  font-size: 22px;
+
+.profile-page > .profile-heading {
+  margin-bottom: 16px;
+}
+
+.profile-page h1 {
   margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  color: var(--text);
 }
-h2 {
+
+.profile-page h2 {
+  margin: 0;
   font-size: 17px;
-  margin: 0 0 12px;
+  font-weight: 600;
 }
-h3 {
+
+.profile-page h3 {
   font-size: 15px;
 }
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+small,
+.muted {
+  color: var(--muted, #776b86);
+  font-size: 12px;
+}
+
+strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Profile hero ---------- */
+
 .profile-hero {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   text-align: center;
   background: #e8ddf8;
   border-radius: 22px;
   padding: 24px 16px;
-  margin: 18px 0;
+  margin: 0 0 16px;
 }
+
 .profile-hero h2 {
   font-size: 22px;
+  font-weight: 600;
   margin: 12px 0 6px;
+  overflow-wrap: anywhere;
 }
+
 .portrait {
   position: relative;
   width: 108px;
@@ -465,19 +521,23 @@ h3 {
   justify-content: center;
   margin: 0 auto;
 }
+
 .portrait img {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  inset: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
   border-radius: 50%;
   object-fit: cover;
   object-position: center;
   display: block;
-  flex-shrink: 0;
 }
+
 .camera {
   position: absolute;
   bottom: 0;
   right: -5px;
+  z-index: 1;
   background: var(--purple);
   color: white;
   border: 2px solid white;
@@ -485,11 +545,13 @@ h3 {
   padding: 7px;
   display: flex;
 }
+
 .camera svg,
 .icon svg {
   width: 22px;
   height: 22px;
 }
+
 .role {
   display: table;
   margin: 0 auto;
@@ -499,31 +561,41 @@ h3 {
   font-size: 12px;
   color: #76519f;
 }
+
+/* ---------- Profile panels ---------- */
+
 .profile-panel {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: white;
   border-radius: 18px;
   padding: 16px;
-  margin-bottom: 16px;
+  margin: 0 0 16px;
   box-shadow: 0 3px 12px #513c7010;
 }
+
+.profile-panel > .profile-heading {
+  margin-bottom: 8px;
+}
+
+.profile-panel > .profile-heading h2 {
+  margin: 0;
+}
+
 .field {
   display: grid;
   gap: 4px;
   padding: 11px 0;
   border-bottom: 1px solid #eee9f4;
 }
+
 .field:last-child {
-  border: 0;
+  border-bottom: none;
 }
-small,
-.muted {
-  color: #776b86;
-  font-size: 12px;
-}
-strong {
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
+
+/* ---------- Caregivers ---------- */
+
 .caregiver {
   display: flex;
   align-items: center;
@@ -531,19 +603,25 @@ strong {
   padding: 14px 0;
   border-bottom: 1px solid #eee9f4;
 }
+
 .caregiver:last-child {
-  border: 0;
+  border-bottom: none;
 }
+
 .caregiver img {
   width: 48px;
   height: 48px;
   border-radius: 50%;
+  object-fit: cover;
 }
+
 .grow {
   flex: 1;
+  min-width: 0;
   display: grid;
   gap: 4px;
 }
+
 .connected {
   color: #39734c;
   background: #e5f4e9;
@@ -552,199 +630,11 @@ strong {
   width: fit-content;
   font-size: 11px;
 }
-button {
-  font: inherit;
-  cursor: pointer;
-}
-.icon {
-  border: 0;
-  background: transparent;
-  color: var(--purple);
-  font-size: 25px;
-  padding: 8px;
-  min-width: 44px;
-  min-height: 44px;
-}
-.primary,
-.outline,
-.danger {
-  border-radius: 12px;
-  padding: 12px 16px;
-  font-weight: 600;
-  min-height: 44px;
-}
-.primary {
-  background: var(--purple);
-  color: white;
-  border: 0;
-  width: 100%;
-}
-.outline {
-  background: transparent;
-  border: 1px solid var(--purple);
-  color: var(--purple);
-}
-.danger {
-  background: white;
-  color: #bd4053;
-  border: 1px solid #e6a6ae;
-  width: 100%;
-}
-.uc-overlay {
-  position: absolute;
-  inset: 0;
-  background: #241a3b66;
-  z-index: 1000;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-}
-.uc-sheet {
-  position: relative;
-  background: white;
-  border-radius: 24px 24px 0 0;
-  padding: 26px 20px;
-  max-width: 430px;
-  width: 100%;
-  max-height: 90%;
-  overflow: auto;
-  display: grid;
-  gap: 14px;
-}
-.uc-sheet h2 {
-  padding-right: 30px;
-  font-size: 20px;
-}
-.close {
-  position: absolute;
-  right: 14px;
-  top: 12px;
-  border: 0;
-  background: transparent;
-  font-size: 28px;
-  color: #675575;
-  width: 44px;
-  height: 44px;
-}
-.uc-sheet p {
-  font-size: 14px;
-  line-height: 1.6;
+
+.caregivers-card > .muted {
   margin: 0;
 }
-.uc-sheet form {
-  display: grid;
-  gap: 14px;
-}
-.uc-sheet label {
-  display: grid;
-  gap: 6px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.uc-sheet input:not([type="checkbox"]) {
-  box-sizing: border-box;
-  width: 100%;
-  border: 1px solid #ddd4e8;
-  border-radius: 10px;
-  padding: 12px;
-  font: inherit;
-  background: #faf8fd;
-  color: #30233f;
-}
-.avatars {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.avatars button {
-  min-width: 0;
-  aspect-ratio: 1;
-  width: 100%;
-  padding: 3px;
-  border: 1px solid transparent;
-  border-radius: 50%;
-  background: transparent;
-}
-.avatars button.chosen {
-  border-color: var(--purple);
-  background: #f4eefb;
-}
-.avatars img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  border-radius: 50%;
-  object-fit: cover;
-  object-position: center;
-}
-.upload-plus {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  border: 2px dashed var(--purple);
-  border-radius: 50%;
-  color: var(--purple);
-  font-size: 28px;
-  font-weight: 600;
-}
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-.pair {
-  background: #eee4fa;
-  border-radius: 16px;
-  padding: 20px;
-  text-align: center;
-  display: grid;
-  gap: 8px;
-}
-.pair strong {
-  font-size: 32px;
-  letter-spacing: 4px;
-  color: var(--purple);
-}
-.uc-sheet .toggle {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 0;
-  border-bottom: 1px solid #eee9f4;
-}
-.toggle input {
-  accent-color: var(--purple);
-  width: 22px;
-  height: 22px;
-}
 
-.profile-page > .profile-heading {
-  margin-bottom: 16px;
-}
-.profile-hero {
-  margin-top: 0;
-}
-.uc-overlay {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  box-sizing: border-box;
-}
-.uc-sheet {
-  max-width: 100%;
-  width: 100%;
-  max-height: 85%;
-  box-sizing: border-box;
-  overscroll-behavior: contain;
-}
 .avatar-placeholder,
 .caregiver-placeholder {
   display: flex;
@@ -759,59 +649,48 @@ button {
   aspect-ratio: 1;
   width: 100%;
 }
+
+.portrait .avatar-placeholder {
+  height: 100%;
+}
+
 .caregiver-placeholder {
   font-size: 18px;
   width: 48px;
   flex: 0 0 48px;
 }
-.avatars button {
-  min-width: 0;
-}
-.portrait .avatar-placeholder {
-  height: 100%;
-}
-.uc-sheet input::placeholder {
-  color: #8a8195;
-  opacity: 1;
-  font-weight: 400;
-}
-.uc-sheet input:not([type="checkbox"]) {
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 400;
-  min-width: 0;
-}
-.profile-page,
-.uc-sheet {
-  font-family: "Poppins", sans-serif;
-  color: var(--text);
-  font-size: 14px;
+
+/* ---------- Buttons ---------- */
+
+.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--purple);
+  font-size: 25px;
+  padding: 8px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
-.profile-page h1 {
-  font-size: 22px;
-  font-weight: 700;
+.settings-icon {
+  padding: 0;
 }
 
-.profile-page h2 {
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.profile-page button,
-.uc-sheet button,
-.uc-sheet input {
-  font-family: inherit;
-}
-
-.profile-page small {
-  color: var(--muted);
+.settings-icon svg {
+  width: 26px;
+  height: 26px;
 }
 
 .edit-btn {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+  width: auto;
   background: transparent;
   border: none;
   color: var(--purple);
@@ -820,57 +699,245 @@ button {
   min-height: 44px;
   padding: 8px;
 }
+
 .edit-btn svg {
   width: 16px;
   height: 16px;
 }
-.profile-panel .profile-heading h2 {
+
+.primary,
+.outline,
+.danger {
+  box-sizing: border-box;
+  border-radius: 12px;
+  padding: 12px 16px;
+  font-weight: 600;
+  min-height: 44px;
+}
+
+.primary {
+  background: var(--purple);
+  color: white;
+  border: 0;
+  width: 100%;
+}
+
+.outline {
+  background: transparent;
+  border: 1px solid var(--purple);
+  color: var(--purple);
+  width: 100%;
+}
+
+.danger {
+  background: white;
+  color: #bd4053;
+  border: 1px solid #e6a6ae;
+  width: 100%;
+}
+
+/* ---------- Popup overlay ---------- */
+
+.uc-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  background: #241a3b66;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.uc-sheet {
+  position: relative;
+  background: white;
+  border-radius: 24px 24px 0 0;
+  padding: 26px 20px;
+  width: 100%;
+  max-width: 100%;
+  max-height: 85%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  display: grid;
+  gap: 14px;
+}
+
+.uc-sheet::-webkit-scrollbar {
+  display: none;
+}
+
+.uc-sheet h2 {
+  margin: 0;
+  padding-right: 30px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.uc-sheet p {
+  font-size: 14px;
+  line-height: 1.6;
   margin: 0;
 }
 
-.settings-icon {
+.close {
+  position: absolute;
+  right: 14px;
+  top: 12px;
+  border: 0;
+  background: transparent;
+  font-size: 28px;
+  color: #675575;
+  width: 44px;
+  height: 44px;
+}
+
+/* ---------- Edit profile form ---------- */
+
+.uc-sheet form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.uc-sheet label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.uc-sheet input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #ddd4e8;
+  border-radius: 10px;
+  padding: 12px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  background: #faf8fd;
+  color: #30233f;
+}
+
+.uc-sheet input::placeholder {
+  color: #8a8195;
+  opacity: 1;
+  font-weight: 400;
+}
+
+.uc-sheet input:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+/* ---------- Avatar selection ---------- */
+
+.avatars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.avatars button {
+  min-width: 0;
+  aspect-ratio: 1;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.avatars button.chosen {
+  border-color: var(--purple);
+  background: #f4eefb;
+}
+
+.avatars img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.upload-plus {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
-}
-.settings-icon svg {
-  width: 26px;
-  height: 26px;
-}
-.caregivers-card > .profile-heading {
-  margin-bottom: 4px;
-}
-.caregivers-card > .muted {
-  margin: 0;
-}
-/* Profile is a normal-flow child of Dashboard .dash-scroll. */
-.profile-page.uc-profile-content {
-  position: relative;
-  inset: auto;
-  display: block;
-  flex: 0 0 auto;
   width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  height: auto;
-  min-height: 0;
-  max-height: none;
-  margin: 0;
-  padding: 0 0 16px;
-  overflow: visible;
+  height: 100%;
   box-sizing: border-box;
-  background: transparent;
+  border: 2px dashed var(--purple);
+  border-radius: 50%;
+  color: var(--purple);
+  font-size: 28px;
+  font-weight: 600;
 }
-.profile-page .profile-panel,
-.profile-page .profile-hero {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
-.profile-panel > .profile-heading { margin-bottom: 8px; }
-.profile-panel > .profile-heading h2 { margin: 0; }
-.edit-btn { flex-shrink: 0; width: auto; }
-.portrait img { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); }
-.camera { z-index: 1; }
+
+/* ---------- Caregiver pairing ---------- */
+
+.pair {
+  background: #eee4fa;
+  border-radius: 16px;
+  padding: 20px;
+  text-align: center;
+  display: grid;
+  gap: 8px;
+}
+
+.pair strong {
+  font-size: 32px;
+  letter-spacing: 4px;
+  color: var(--purple);
+}
+
+/* ---------- Settings ---------- */
+
+.uc-sheet .toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid #eee9f4;
+}
+
+.toggle:last-child {
+  border-bottom: none;
+}
+
+.toggle input {
+  accent-color: var(--purple);
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+/* ---------- Accessibility ---------- */
+
+button:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 3px;
+}
 </style>
