@@ -72,33 +72,42 @@ const { meds, intake } = useMedication();
 // Intake records are stored separately, keyed "medId|time", so
 // editing or deleting medicines keeps previous intake history.
 
-
 function intakeKey(medId, time) {
   return `${medId}|${time}`;
 }
 
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 /* ---------- Medication progress ---------- */
 
 // Flat dose list derived from medicines + intake records.
+// Drafts and medicines with reminders turned off are skipped, and
+// invalid or empty times are ignored so one bad record cannot break Home.
 const doses = computed(() =>
-  meds.value.flatMap((med) =>
-    med.times.map((time) => {
-      const hour = Number(time.split(":")[0]);
-      const record = intake[intakeKey(med.id, time)] || {};
+  meds.value
+    .filter((med) => med.status !== "draft" && med.remindersEnabled !== false)
+    .flatMap((med) =>
+      (med.times || [])
+        .filter((time) => typeof time === "string" && TIME_PATTERN.test(time))
+        .map((time) => {
+          const hour = Number(time.split(":")[0]);
+          const record = intake[intakeKey(med.id, time)] || {};
 
-      return {
-        id: med.id,
-        key: intakeKey(med.id, time),
-        name: med.name,
-        purpose: med.purpose,
-        dosage: [med.strength, med.quantity].filter(Boolean).join(" · ") || "—",
-        time,
-        period: hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Night",
-        taken: !!record.taken,
-        takenAt: record.takenAt || null,
-      };
-    }),
-  ),
+          return {
+            id: med.id,
+            key: intakeKey(med.id, time),
+            name: med.name,
+            // Scanned medicines show the instruction exactly as printed on the label.
+            purpose: med.purpose || med.dosage_instruction || "",
+            dosage:
+              [med.strength, med.quantity].filter(Boolean).join(" · ") || "—",
+            time,
+            period: hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Night",
+            taken: !!record.taken,
+            takenAt: record.takenAt || null,
+          };
+        }),
+    ),
 );
 
 const totalCount = computed(() => doses.value.length);
@@ -407,6 +416,11 @@ function markTaken(key) {
               View all
             </button>
           </div>
+
+          <p v-if="!timeline.length" class="empty-schedule">
+            No medicines scheduled yet. Go to Medicines to add one.
+          </p>
+
           <div class="period-list">
             <article
               v-for="group in timeline"
@@ -507,7 +521,7 @@ function markTaken(key) {
                   class="period-dose"
                 >
                   <p class="dose-time">{{ formatTime(slot.time) }}</p>
-                  <div v-for="med in slot.doses" :key="med.id" class="dose-row">
+                  <div v-for="med in slot.doses" :key="med.key" class="dose-row">
                     <svg
                       class="dose-pill"
                       width="28"
@@ -825,6 +839,14 @@ function markTaken(key) {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.empty-schedule {
+  margin: 20px 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
 }
 
 .med-details {

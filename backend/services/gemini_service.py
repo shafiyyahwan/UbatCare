@@ -52,13 +52,8 @@ def generate_image_content(image_bytes, mime_type, prompt):
     """
     Send an image and prompt to Gemini for analysis.
 
-    Args:
-        image_bytes: Image data in bytes.
-        mime_type: Image format, such as image/jpeg or image/png.
-        prompt: Instructions for analysing the image.
-
     Returns:
-        str: Gemini's text response.
+        str: Gemini's text response (JSON).
     """
 
     image_part = types.Part.from_bytes(
@@ -71,7 +66,11 @@ def generate_image_content(image_bytes, mime_type, prompt):
         contents=[
             prompt,
             image_part
-        ]
+        ],
+        config=types.GenerateContentConfig(
+            temperature=0,
+            response_mime_type="application/json"
+        )
     )
 
     return response.text

@@ -1,178 +1,24 @@
 <script setup>
 import { ref } from "vue";
 import { useRouter } from "vue-router";
-const router = useRouter();
 import { useMedication } from "../../composables/useMedication";
-import ScanMedicine from "./ScanMedicine.vue";
-import ManualMedicine from "./ManualMedicine.vue";
 
+const router = useRouter();
 
-const { meds, addMedicine, updateMedicine, removeMedicine } = useMedication();
+const { meds, addMedicine, removeMedicine } = useMedication();
 
 /* ---------- Add medicine (scan or manual) ---------- */
 
 const showAddSheet = ref(false);
-const showScan = ref(false);
-const showManual = ref(false);
-const showAddPage = ref(false);
-
-// Medicine currently being edited (null when adding)
-const editingMed = ref(null);
-const pendingEdit = ref(null);
 
 function startScan() {
   showAddSheet.value = false;
-  router.push("/elderly/scan-medicine");
+  router.push({ name: "ScanMedicine" });
 }
 
 function startManual() {
   showAddSheet.value = false;
-  router.push("/elderly/manual-medicine");
-}
-
-// Called after the user confirms the AddMedicine page
-function handleAddPageSaved(data) {
-  showAddPage.value = false;
-  addPageInitial.value = null;
-
-  if (data.status === "draft") {
-    // Drafts are stored but do not activate reminders.
-    addMedicine({
-      id: Date.now(),
-      name: data.name,
-      strength: data.strength || "",
-      purpose: data.purpose || "",
-      quantity: [data.amount, data.unit].filter(Boolean).join(" ") || "",
-      meal_instruction: data.meal || "",
-      additional_instructions: data.notes || "",
-      frequency: data.status === "confirmed" ? `${data.frequency} times / day` : "",
-      times: [],
-      schedule: data.schedule, // generated times, inactive for drafts
-      more: {
-        quantity_supplied: data.quantity || "",
-        medicine_source: data.source || "",
-        expiry_date: data.expiry || "",
-        additional_notes: "",
-      },
-      source: "manual",
-      status: "draft",
-      manual: data, // full AddMedicine payload, ready for Firebase later
-    });
-    // TODO: save `data` to Firebase using your teammates' saving function
-    return;
-  }
-
-  addMedicine({
-    id: Date.now(),
-    name: data.name,
-    strength: data.strength || "",
-    purpose: data.purpose || "",
-    quantity: [data.amount, data.unit].filter(Boolean).join(" ") || "",
-    meal_instruction: data.meal || "",
-    additional_instructions: data.notes || "",
-    frequency: `${data.frequency} times / day`,
-    times: data.schedule.map((dose) => dose.time),
-    more: {
-      quantity_supplied: data.quantity || "",
-      medicine_source: data.source || "",
-      expiry_date: data.expiry || "",
-      additional_notes: "",
-    },
-    source: "manual",
-    status: "confirmed",
-    manual: data, // full AddMedicine payload, ready for Firebase later
-  });
-  // TODO: save `data` to Firebase using your teammates' saving function
-}
-
-// "Scan Medication Label" inside AddMedicine opens the OCR flow;
-// extracted details are handed back into the AddMedicine form.
-const addPageInitial = ref(null);
-
-function startScanFromAddPage() {
-  showScan.value = true;
-}
-
-// Called after the user confirms the reviewed OCR details.
-// When the AddMedicine page is open, extraction pre-fills its form;
-// otherwise a new medicine is added directly (existing bottom-sheet flow).
-function handleScanSaved(data) {
-  showScan.value = false;
-
-  if (showAddPage.value) {
-    // Only fields actually extracted from the label are passed on;
-    // dosage and scheduling are never guessed.
-    addPageInitial.value = {
-      medication_name: data.medication_name || "",
-      strength: data.strength || "",
-      quantity: data.quantity || "",
-      dosage_instruction: data.dosage_instruction || "",
-      manufacturer: data.manufacturer || "",
-      expiry_date: data.expiry_date || "",
-      additional_instructions: data.additional_instructions || "",
-      ocr: data, // full OCR payload, ready for Firebase later
-    };
-    // TODO: save `data` to Firebase using your teammates' saving function
-    return;
-  }
-
-  addMedicine({
-    id: Date.now(),
-    name: data.medication_name,
-    strength: data.strength || "",
-    purpose: "",
-    quantity: "",
-    meal_instruction: "",
-    additional_instructions: data.additional_instructions || "",
-    dosage_instruction: data.dosage_instruction || "",
-    frequency: null,
-    times: [data.time],
-    more: {
-      quantity_supplied: data.quantity || "",
-      medicine_source: data.manufacturer || "",
-      expiry_date: data.expiry_date || "",
-      additional_notes: "",
-    },
-    source: "ocr",
-    ocr: data, // all seven reviewed fields, ready for Firebase later
-  });
-  // TODO: save `data` to Firebase using your teammates' saving function
-}
-
-/* ---------- Manual edit flow ---------- */
-
-// Called after the user saves the ManualMedicine edit form
-function handleManualSaved(data) {
-  if (!editingMed.value) return;
-
-  pendingEdit.value = {
-    ...editingMed.value,
-    name: data.medication_name,
-    strength: data.strength || "",
-    purpose: data.purpose || "",
-    quantity: data.quantity || "",
-    meal_instruction: data.meal_instruction || "",
-    dosage_instruction: data.dosage_instruction || "",
-    additional_instructions: data.additional_instructions || "",
-    frequency: data.frequency,
-    times: data.times,
-    more: {
-      quantity_supplied: data.quantity_supplied || "",
-      medicine_source: data.medicine_source || "",
-      expiry_date: data.expiry_date || "",
-      additional_notes: data.additional_notes || "",
-    },
-    manual: data, // all manual-entry fields, ready for Firebase later
-  };
-  // TODO: save `data` to Firebase using your teammates' saving function
-}
-
-function confirmEdit() {
-  if (!pendingEdit.value) return;
-  updateMedicine(pendingEdit.value);
-  pendingEdit.value = null;
-  editingMed.value = null;
-  showManual.value = false;
+  router.push({ name: "ManualMedicine" });
 }
 
 /* ---------- Card details and three-dot menu ---------- */
@@ -198,7 +44,7 @@ function startEdit(med) {
 
   router.push({
     name: "ManualMedicine",
-    query: { id: med.id }
+    query: { id: med.id },
   });
 }
 
@@ -230,10 +76,16 @@ function formatTime(time) {
 }
 
 function formatTimes(med) {
-  return [...(med.times || [])].filter(time => typeof time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time))
-    .sort()
-    .map((time) => formatTime(time))
-    .join(" · ") || "—";
+  return (
+    [...(med.times || [])]
+      .filter(
+        (time) =>
+          typeof time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time),
+      )
+      .sort()
+      .map((time) => formatTime(time))
+      .join(" · ") || "—"
+  );
 }
 </script>
 
@@ -247,7 +99,9 @@ function formatTimes(med) {
       </button>
     </div>
 
-    <p v-if="!meds.length" class="empty-message">No medicines added yet</p>
+    <p v-if="!meds.length" class="empty-message">
+      No medicines yet. Tap <strong>+ Add</strong> to scan your first one.
+    </p>
 
     <div v-else class="med-list">
       <article v-for="med in meds" :key="med.id" class="med-card">
@@ -262,9 +116,7 @@ function formatTimes(med) {
             stroke-linecap="round"
             stroke-linejoin="round"
           >
-            <path
-              d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z"
-            />
+            <path d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z" />
             <path d="m8.5 8.5 7 7" />
           </svg>
         </div>
@@ -275,7 +127,6 @@ function formatTimes(med) {
           <p v-if="med.strength || med.purpose" class="med-line">
             {{ [med.strength, med.purpose].filter(Boolean).join(" · ") }}
           </p>
-
         </div>
 
         <div class="menu-wrap">
@@ -286,12 +137,7 @@ function formatTimes(med) {
             :aria-expanded="menuMedId === med.id"
             @click="toggleMenu(med.id)"
           >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
               <circle cx="12" cy="5" r="1.8" />
               <circle cx="12" cy="12" r="1.8" />
               <circle cx="12" cy="19" r="1.8" />
@@ -318,6 +164,7 @@ function formatTimes(med) {
             </button>
           </div>
         </div>
+
         <div class="card-bottom">
           <div v-if="expandedId === med.id" class="med-extra">
             <div class="extra-row">
@@ -335,6 +182,7 @@ function formatTimes(med) {
               <span class="extra-value">{{ formatTimes(med) }}</span>
             </div>
           </div>
+
           <button
             class="details-toggle"
             type="button"
@@ -356,50 +204,25 @@ function formatTimes(med) {
               <path d="m6 9 6 6 6-6" />
             </svg>
           </button>
-
         </div>
       </article>
     </div>
   </section>
 
   <!-- Blocks clicks outside the open three-dot menu -->
-  <div
-    v-if="menuMedId !== null"
-    class="menu-backdrop"
-    @click="closeMenu"
-  ></div>
+  <div v-if="menuMedId !== null" class="menu-backdrop" @click="closeMenu"></div>
 
   <!-- Delete confirmation popup -->
-  <div
-    v-if="deleteMed"
-    class="popup-overlay"
-    @click.self="deleteMed = null"
-  >
-    <div
-      class="popup"
-      role="alertdialog"
-      aria-label="Delete medicine"
-    >
+  <div v-if="deleteMed" class="popup-overlay" @click.self="deleteMed = null">
+    <div class="popup" role="alertdialog" aria-label="Delete medicine">
       <h2>Delete medicine?</h2>
-      <p>
-        {{
-          deleteMed.name
-        }} will be removed from your medicines and schedule.
-      </p>
+      <p>{{ deleteMed.name }} will be removed from your medicines and schedule.</p>
 
-      <button
-        class="popup-delete"
-        type="button"
-        @click="confirmDelete"
-      >
+      <button class="popup-delete" type="button" @click="confirmDelete">
         Delete
       </button>
 
-      <button
-        class="popup-cancel"
-        type="button"
-        @click="deleteMed = null"
-      >
+      <button class="popup-cancel" type="button" @click="deleteMed = null">
         Cancel
       </button>
     </div>
@@ -420,43 +243,18 @@ function formatTimes(med) {
       <button class="sheet-secondary" type="button" @click="startManual">
         Enter manually
       </button>
-      <button
-        class="sheet-cancel"
-        type="button"
-        @click="showAddSheet = false"
-      >
+      <button class="sheet-cancel" type="button" @click="showAddSheet = false">
         Cancel
       </button>
-    </div>
-  </div>
-
-  <ScanMedicine
-    v-if="showScan"
-    @close="showScan = false"
-    @saved="handleScanSaved"
-  />
-
-  <ManualMedicine
-    v-if="showManual"
-    :initial="editingMed"
-    @close="
-      showManual = false;
-      editingMed = null;
-    "
-    @saved="handleManualSaved"
-  />
-  <div v-if="pendingEdit" class="popup-overlay edit-confirm" @click.self="pendingEdit = null">
-    <div class="popup" role="alertdialog" aria-label="Confirm changes">
-      <h2>Confirm changes?</h2>
-      <p>Please confirm that the updated details and reminder times match your prescription.</p>
-      <button class="sheet-primary" type="button" @click="confirmEdit">Confirm</button>
-      <button class="popup-cancel" type="button" @click="pendingEdit = null">Cancel</button>
     </div>
   </div>
 </template>
 
 <style scoped>
-.schedule { padding: 16px; }
+.schedule {
+  padding: 16px;
+}
+
 .section-head {
   display: flex;
   align-items: center;
@@ -476,6 +274,7 @@ function formatTimes(med) {
   margin: 24px 0;
   text-align: center;
   font-size: 13px;
+  line-height: 1.6;
   color: var(--muted);
 }
 
@@ -668,8 +467,6 @@ function formatTimes(med) {
 }
 
 /* Delete confirmation popup */
-.edit-confirm.popup-overlay { z-index: 150; }
-
 .popup-overlay {
   position: absolute;
   inset: 0;
@@ -737,6 +534,7 @@ function formatTimes(med) {
   font-weight: 600;
   cursor: pointer;
 }
+
 .sheet-overlay {
   position: absolute;
   inset: 0;
@@ -746,6 +544,7 @@ function formatTimes(med) {
   background: #0006;
   overflow: hidden;
 }
+
 .sheet {
   width: 100%;
   max-width: 100%;
@@ -756,16 +555,19 @@ function formatTimes(med) {
   background: var(--background);
   box-sizing: border-box;
 }
+
 .sheet h2 {
   margin: 0 0 4px;
   font-size: 20px;
   color: var(--text);
 }
+
 .sheet p {
   margin: 0 0 14px;
   font-size: 13px;
   color: var(--muted);
 }
+
 .sheet button {
   width: 100%;
   min-height: 52px;
@@ -777,14 +579,17 @@ function formatTimes(med) {
   font-weight: 600;
   cursor: pointer;
 }
+
 .sheet-primary {
   background: #8b5cc7;
   color: white;
 }
+
 .sheet-secondary {
   background: var(--lavender);
   color: var(--primary-dark);
 }
+
 .sheet-cancel {
   background: transparent;
   color: var(--muted);

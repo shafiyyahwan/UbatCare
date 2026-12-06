@@ -1,14 +1,21 @@
+
 <script setup>
-import { reactive, ref, computed, watch } from "vue";
+import { reactive, ref, computed, watch, onMounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useMedication } from "../../composables/useMedication";
+import { useScanDraft } from "../../composables/useScanDraft";
 
 const router = useRouter();
 const route = useRoute();
 
 const { meds, addMedicine, updateMedicine } = useMedication();
+const { takeDraft } = useScanDraft();
 
 const isEdit = computed(() => !!route.query.id);
+
+const isScanned = computed(
+  () => route.query.scan === "1" && !isEdit.value,
+);
 
 const editingMed = computed(() =>
   meds.value.find((med) => String(med.id) === String(route.query.id)),
@@ -74,6 +81,51 @@ if (isEdit.value && editingMed.value) {
   });
 }
 
+/* ---------- Load scanned medicine information ---------- */
+
+onMounted(() => {
+  if (!isScanned.value) return;
+
+  const draft = takeDraft();
+
+  if (!draft?.data) {
+    console.warn("No scanned medicine data found.");
+    return;
+  }
+
+  const data = draft.data;
+
+  console.log("OCR data received:", data);
+
+  const frequencyMatch = String(data.frequency ?? "").match(/\d+/);
+  const frequencyValue = frequencyMatch ? frequencyMatch[0] : "";
+
+  Object.assign(form, {
+    name: data.medication_name ?? "",
+    purpose: data.purpose ?? "",
+    strength: data.strength ?? "",
+    amount: data.amount != null ? String(data.amount) : "",
+    unit: data.unit ?? "",
+    frequency: frequencyValue,
+    times: Array.isArray(data.times)
+      ? data.times.map((time) => String(time))
+      : [],
+    meal: meals.includes(data.meal_instruction)
+      ? data.meal_instruction
+      : "",
+    quantity:
+      data.quantity_supplied != null
+        ? String(data.quantity_supplied)
+        : "",
+    manufacturer: data.manufacturer ?? "",
+    source: data.medicine_source ?? "",
+    expiry: data.expiry_date ?? "",
+    notes: data.additional_instructions ?? "",
+  });
+
+  console.log("Medicine form populated:", { ...form });
+});
+
 /* ---------- Schedule ---------- */
 
 const frequency = computed(() => {
@@ -87,7 +139,10 @@ watch(
   () => {
     const n = frequency.value;
 
-    form.times = Array.from({ length: n }, (_, i) => form.times[i] || "");
+    form.times = Array.from(
+      { length: n },
+      (_, i) => form.times[i] || "",
+    );
   },
   { immediate: true },
 );
@@ -162,14 +217,14 @@ function save() {
   if (isEdit.value && !editingMed.value) return;
 
   const data = {
-  ...form,
-  frequency: frequency.value,
-  times: [...form.times],
-  schedule: schedule.value.map((dose) => ({ ...dose })),
-  timezone: "Asia/Kuala_Lumpur",
-  status: "confirmed",
-  remindersEnabled: true,
-};
+    ...form,
+    frequency: frequency.value,
+    times: [...form.times],
+    schedule: schedule.value.map((dose) => ({ ...dose })),
+    timezone: "Asia/Kuala_Lumpur",
+    status: "confirmed",
+    remindersEnabled: true,
+  };
 
   const medicine = {
     ...(editingMed.value || {}),
@@ -245,6 +300,43 @@ function save() {
     </p>
 
     <form v-else @submit.prevent="save">
+
+      <!-- OCR Precaution Reminder -->
+
+      <div v-if="isScanned" class="ocr-notice" role="alert">
+        <div class="ocr-notice-title">
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"
+            />
+            <path d="M12 9v4" />
+            <path d="M12 17h.01" />
+          </svg>
+
+          <strong>Please review scanned information</strong>
+        </div>
+
+        <p>
+          The information below was extracted from your medicine label using
+          OCR. Some details may be missing or incorrect.
+        </p>
+
+        <p>
+          Please verify all details against the original medicine label before
+          saving. Check medication instructions with a pharmacist or healthcare
+          professional if anything is unclear.
+        </p>
+      </div>
+
       <p class="hint"><span class="required">*</span> Required fields</p>
 
       <!-- Medication Details -->
@@ -402,7 +494,10 @@ function save() {
         <label>
           Medicine Source
 
-          <input v-model="form.source" placeholder="e.g. Clinic or pharmacy" />
+          <input
+            v-model="form.source"
+            placeholder="e.g. Clinic or pharmacy"
+          />
         </label>
 
         <label>
@@ -561,6 +656,37 @@ input::-webkit-outer-spin-button {
 
 .field-label {
   margin-bottom: 8px;
+}
+
+/* OCR Precaution Reminder */
+
+.ocr-notice {
+  padding: 14px;
+  margin-bottom: 18px;
+  border: 1px solid #e8c77e;
+  border-radius: 14px;
+  background: #fff8e8;
+  color: #72521c;
+}
+
+.ocr-notice-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.ocr-notice-title svg {
+  flex-shrink: 0;
+  color: #b7791f;
+}
+
+.ocr-notice p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #72521c;
 }
 
 /* Buttons */
