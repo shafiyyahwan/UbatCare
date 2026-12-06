@@ -5,7 +5,7 @@ import { useMedication } from "../../composables/useMedication";
 
 const router = useRouter();
 
-const { meds, addMedicine, removeMedicine } = useMedication();
+const { meds } = useMedication();
 
 /* ---------- Add medicine (scan or manual) ---------- */
 
@@ -21,71 +21,13 @@ function startManual() {
   router.push({ name: "ManualMedicine" });
 }
 
-/* ---------- Card details and three-dot menu ---------- */
+/* ---------- Open details ---------- */
 
-const expandedId = ref(null);
-const menuMedId = ref(null);
-const deleteMed = ref(null);
-
-function toggleDetails(id) {
-  expandedId.value = expandedId.value === id ? null : id;
-}
-
-function toggleMenu(id) {
-  menuMedId.value = menuMedId.value === id ? null : id;
-}
-
-function closeMenu() {
-  menuMedId.value = null;
-}
-
-function startEdit(med) {
-  closeMenu();
-
+function openDetails(med) {
   router.push({
-    name: "ManualMedicine",
-    query: { id: med.id },
+    name: "MedicineDetails",
+    params: { id: med.id },
   });
-}
-
-function askDelete(med) {
-  closeMenu();
-  deleteMed.value = med;
-}
-
-function confirmDelete() {
-  if (deleteMed.value) {
-    removeMedicine(deleteMed.value.id);
-    deleteMed.value = null;
-  }
-}
-
-function frequencyLabel(med) {
-  if (med.frequency) return med.frequency;
-
-  return "Not confirmed";
-}
-
-/* ---------- Helpers ---------- */
-
-function formatTime(time) {
-  const [hour, minute] = time.split(":").map(Number);
-  const period = hour >= 12 ? "PM" : "AM";
-
-  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${period}`;
-}
-
-function formatTimes(med) {
-  return (
-    [...(med.times || [])]
-      .filter(
-        (time) =>
-          typeof time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time),
-      )
-      .sort()
-      .map((time) => formatTime(time))
-      .join(" · ") || "—"
-  );
 }
 </script>
 
@@ -104,7 +46,17 @@ function formatTimes(med) {
     </p>
 
     <div v-else class="med-list">
-      <article v-for="med in meds" :key="med.id" class="med-card">
+      <article
+        v-for="med in meds"
+        :key="med.id"
+        class="med-card"
+        role="button"
+        tabindex="0"
+        :aria-label="'View details for ' + med.name"
+        @click="openDetails(med)"
+        @keydown.enter="openDetails(med)"
+        @keydown.space.prevent="openDetails(med)"
+      >
         <div class="med-icon">
           <svg
             width="23"
@@ -129,104 +81,22 @@ function formatTimes(med) {
           </p>
         </div>
 
-        <div class="menu-wrap">
-          <button
-            class="dots-btn"
-            type="button"
-            aria-label="Medicine options"
-            :aria-expanded="menuMedId === med.id"
-            @click="toggleMenu(med.id)"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <circle cx="12" cy="5" r="1.8" />
-              <circle cx="12" cy="12" r="1.8" />
-              <circle cx="12" cy="19" r="1.8" />
-            </svg>
-          </button>
-
-          <div v-if="menuMedId === med.id" class="menu" role="menu">
-            <button
-              class="menu-item"
-              type="button"
-              role="menuitem"
-              @click="startEdit(med)"
-            >
-              Edit
-            </button>
-
-            <button
-              class="menu-item menu-danger"
-              type="button"
-              role="menuitem"
-              @click="askDelete(med)"
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-
-        <div class="card-bottom">
-          <div v-if="expandedId === med.id" class="med-extra">
-            <div class="extra-row">
-              <span class="extra-label">Frequency</span>
-              <span class="extra-value">{{ frequencyLabel(med) }}</span>
-            </div>
-
-            <div class="extra-row">
-              <span class="extra-label">Meal instructions</span>
-              <span class="extra-value">{{ med.meal_instruction || "—" }}</span>
-            </div>
-
-            <div class="extra-row">
-              <span class="extra-label">Scheduled times</span>
-              <span class="extra-value">{{ formatTimes(med) }}</span>
-            </div>
-          </div>
-
-          <button
-            class="details-toggle"
-            type="button"
-            :aria-expanded="expandedId === med.id"
-            @click="toggleDetails(med.id)"
-          >
-            {{ expandedId === med.id ? "Hide details" : "View details" }}
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              :class="{ rotated: expandedId === med.id }"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </button>
-        </div>
+        <svg
+          class="chevron"
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="m9 6 6 6-6 6" />
+        </svg>
       </article>
     </div>
   </section>
-
-  <!-- Blocks clicks outside the open three-dot menu -->
-  <div v-if="menuMedId !== null" class="menu-backdrop" @click="closeMenu"></div>
-
-  <!-- Delete confirmation popup -->
-  <div v-if="deleteMed" class="popup-overlay" @click.self="deleteMed = null">
-    <div class="popup" role="alertdialog" aria-label="Delete medicine">
-      <h2>Delete medicine?</h2>
-      <p>{{ deleteMed.name }} will be removed from your medicines and schedule.</p>
-
-      <button class="popup-delete" type="button" @click="confirmDelete">
-        Delete
-      </button>
-
-      <button class="popup-cancel" type="button" @click="deleteMed = null">
-        Cancel
-      </button>
-    </div>
-  </div>
 
   <!-- Add medicine bottom sheet -->
   <div
@@ -285,15 +155,23 @@ function formatTimes(med) {
 }
 
 .med-card {
-  position: relative;
-  display: grid;
-  grid-template-columns: 43px minmax(0, 1fr) 36px;
-  align-items: start;
+  display: flex;
+  align-items: center;
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--border);
   border-radius: 16px;
   background: white;
+  cursor: pointer;
+}
+
+.med-card:hover {
+  border-color: #b99bdc;
+}
+
+.med-card:focus-visible {
+  outline: 3px solid var(--primary-dark);
+  outline-offset: 2px;
 }
 
 .med-icon {
@@ -328,197 +206,9 @@ function formatTimes(med) {
   overflow-wrap: anywhere;
 }
 
-.card-bottom {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-
-.details-toggle {
-  width: 100%;
-  justify-content: center;
-  min-height: 36px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  padding: 4px 0;
-  border: 0;
-  background: transparent;
-  color: var(--primary-dark);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.details-toggle svg {
+.chevron {
   flex-shrink: 0;
-  transition: transform 0.2s ease;
-}
-
-.details-toggle .rotated {
-  transform: rotate(180deg);
-}
-
-.med-extra {
-  margin-top: 4px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--background);
-}
-
-.extra-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.extra-row + .extra-row {
-  margin-top: 8px;
-}
-
-.extra-label {
-  flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 600;
   color: var(--muted);
-}
-
-.extra-value {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text);
-  overflow-wrap: anywhere;
-  text-align: right;
-}
-
-/* Three-dot menu */
-.menu-wrap {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.dots-btn {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.dots-btn:hover {
-  background: var(--lavender);
-  color: var(--primary-dark);
-}
-
-.menu {
-  position: absolute;
-  top: 40px;
-  right: 0;
-  z-index: 92;
-  min-width: 130px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: white;
-  box-shadow: 0 6px 18px rgba(112, 66, 173, 0.18);
-}
-
-.menu-item {
-  display: block;
-  width: 100%;
-  padding: 11px 12px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.menu-item:hover {
-  background: var(--lavender);
-  color: var(--primary-dark);
-}
-
-.menu-danger {
-  color: #b3372a;
-}
-
-.menu-danger:hover {
-  background: #fbe4e1;
-  color: #b3372a;
-}
-
-/* Transparent layer that closes the menu on outside taps */
-.menu-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 91;
-  background: transparent;
-}
-
-/* Delete confirmation popup */
-.popup-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: #0006;
-}
-
-.popup {
-  width: min(340px, 100%);
-  padding: 20px;
-  border-radius: 20px;
-  background: white;
-  box-sizing: border-box;
-  color: var(--text);
-}
-
-.popup h2 {
-  margin: 0 0 8px;
-  font-size: 19px;
-}
-
-.popup p {
-  margin: 0 0 6px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
-.popup button {
-  width: 100%;
-  min-height: 50px;
-  margin-top: 10px;
-  border: 0;
-  border-radius: 14px;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.popup-delete {
-  background: #b3372a;
-  color: white;
-}
-
-.popup-cancel {
-  background: var(--lavender);
-  color: var(--primary-dark);
 }
 
 /* ---------- Add medicine button and bottom sheet ---------- */
@@ -601,11 +291,5 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 3px solid var(--primary-dark);
   outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .details-toggle svg {
-    transition: none !important;
-  }
 }
 </style>

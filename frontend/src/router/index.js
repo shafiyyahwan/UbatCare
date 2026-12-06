@@ -7,6 +7,7 @@ import Register from "../views/auth/Register.vue";
 import CaregiverDashboard from "../views/caregiver/Dashboard.vue";
 import ElderlyDashboard from "../views/elderly/Dashboard.vue";
 import Medicine from "../views/elderly/Medicine.vue";
+import MedicineDetails from "../views/elderly/MedicineDetails.vue";
 import ManualMedicine from "../views/elderly/ManualMedicine.vue";
 import ScanMedicine from "../views/elderly/ScanMedicine.vue";
 import History from "../views/elderly/History.vue";
@@ -51,6 +52,11 @@ const routes = [
         path: "medicine",
         name: "Medicine",
         component: Medicine,
+      },
+      {
+        path: "medicine/:id",
+        name: "MedicineDetails",
+        component: MedicineDetails,
       },
       {
         path: "manual-medicine",

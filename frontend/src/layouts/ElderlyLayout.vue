@@ -9,7 +9,7 @@ provide("medication", createMedication());
 const route = useRoute();
 
 const hideNavbar = computed(() =>
-  ["ScanMedicine", "ManualMedicine"].includes(route.name)
+  ["ScanMedicine", "ManualMedicine", "MedicineDetails"].includes(route.name)
 );
 </script>
 
