@@ -550,9 +550,6 @@ const groupedHistory = computed(() => {
 <template>
   <section class="tab-page">
     <h1>Reports</h1>
-    <p class="page-description">
-      See how well your family member's medication schedule is followed.
-    </p>
 
     <!-- Switch between the elderly this caregiver is connected to -->
     <FamilySelector />
@@ -1004,7 +1001,7 @@ const groupedHistory = computed(() => {
           <div class="chart-scroll" tabindex="0" aria-label="Scrollable chart">
             <div
               :style="{
-                minWidth: Math.max(0, barChart.entries.length * 52) + 'px',
+                minWidth: Math.max(0, barChart.entries.length * 64) + 'px',
               }"
               class="bar-chart"
               role="img"
@@ -1167,12 +1164,6 @@ const groupedHistory = computed(() => {
   font-size: 23px;
   font-weight: 600;
   color: var(--text);
-}
-
-.page-description {
-  margin-bottom: 18px;
-  font-size: 13px;
-  color: var(--muted);
 }
 
 /* ---------- Filters ---------- */
@@ -1585,7 +1576,7 @@ const groupedHistory = computed(() => {
   flex-direction: column;
   justify-content: space-between;
   align-items: flex-end;
-  height: 150px;
+  height: 200px;
   flex-shrink: 0;
   padding-bottom: 22px; /* align ticks with the plot area above labels */
   margin-top: 18px;
@@ -1611,7 +1602,7 @@ const groupedHistory = computed(() => {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  height: 150px;
+  height: 200px;
   flex: 1;
   min-width: 0;
   width: 100%;
@@ -1635,9 +1626,9 @@ const groupedHistory = computed(() => {
 
 .bar-col {
   height: 100%;
-  width: 16px;
+  width: 24px;
   min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0;
   display: flex;
   align-items: flex-end;
 }

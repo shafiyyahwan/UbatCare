@@ -3,8 +3,9 @@ import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { useMedication } from "../../composables/useMedication";
 import { onAuthStateChanged } from "firebase/auth";
-import { doc, onSnapshot } from "firebase/firestore";
+import { doc, onSnapshot, setDoc, serverTimestamp } from "firebase/firestore";
 import elderlyWoman from "../../assets/elderly-woman.png";
+import elderlyMan from "../../assets/elderly-man.png";
 import { auth, db } from "../../firebase";
 import { displayName } from "../../utils/format";
 
@@ -20,10 +21,12 @@ const reminderSettings = ref({
   overdueHideMinutes: 30,
   sound: true,
 });
+const authenticatedUid = ref(null);
 const settingsReady = ref(false);
 const settingsError = ref("");
 let stopProfile;
 const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+  authenticatedUid.value = currentUser?.uid ?? null;
   stopProfile?.();
   settingsReady.value = false;
   settingsError.value = "";
@@ -105,6 +108,9 @@ const {
   intakeLoading,
   intakeError,
 } = useMedication();
+const hasMedicines = computed(() =>
+  meds.value.some((med) => med.active !== false && med.status !== "draft"),
+);
 const saving = ref(false);
 const saveError = ref("");
 const ready = computed(
@@ -256,7 +262,6 @@ function slotKey(time) {
 }
 function dismissReminder(time) {
   dismissed.value = new Set([...dismissed.value, slotKey(time)]);
-  if (duePopup.value === time) closePopup();
 }
 const reminderSlots = computed(() =>
   (!settingsReady.value || !ready.value || !reminderSettings.value.enabled
@@ -276,10 +281,97 @@ const reminderSlots = computed(() =>
     })),
 );
 const duePopup = ref(null);
-const notified = new Set();
-let popupTimer;
-function closePopup() {
-  clearTimeout(popupTimer);
+
+/* ---------- Popup shown/dismissed persistence ---------- */
+
+const reminderStates = ref({});
+const reminderStateReady = ref(false);
+const loadedReminderKey = ref("");
+const locallyShown = ref(new Set());
+const locallyDismissed = ref(new Set());
+let stopReminderState;
+let reminderListenerVersion = 0;
+
+const reminderDocumentKey = computed(() =>
+  authenticatedUid.value ? `${authenticatedUid.value}_${today.value}` : "",
+);
+
+async function markReminderPopup(time, field, uid, date) {
+  if (!uid || auth.currentUser?.uid !== uid) return;
+  try {
+    await setDoc(
+      doc(db, "reminderPopups", `${uid}_${date}`),
+      {
+        uid,
+        date,
+        slots: { [time]: { [field]: serverTimestamp() } },
+      },
+      { merge: true },
+    );
+  } catch (err) {
+    // Keep the local acknowledgement for this mount even if saving fails.
+    console.error("Failed to save reminder popup state:", err);
+  }
+}
+
+watch(
+  [authenticatedUid, today],
+  ([uid, date]) => {
+    const version = ++reminderListenerVersion;
+    stopReminderState?.();
+    stopReminderState = undefined;
+    duePopup.value = null;
+    reminderStateReady.value = false;
+    loadedReminderKey.value = "";
+    reminderStates.value = {};
+    locallyShown.value = new Set();
+    locallyDismissed.value = new Set();
+    if (!uid) return;
+    const key = `${uid}_${date}`;
+    const isCurrent = () =>
+      version === reminderListenerVersion &&
+      auth.currentUser?.uid === uid &&
+      reminderDocumentKey.value === key;
+
+    stopReminderState = onSnapshot(
+      doc(db, "reminderPopups", key),
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        if (!isCurrent()) return;
+        // Wait for the first server-confirmed snapshot so a stale cache
+        // cannot reopen a reminder already dismissed on another device.
+        if (!reminderStateReady.value && snapshot.metadata.fromCache) return;
+        reminderStates.value =
+          snapshot.data({ serverTimestamps: "estimate" })?.slots || {};
+        loadedReminderKey.value = key;
+        reminderStateReady.value = true;
+      },
+      (err) => {
+        if (!isCurrent()) return;
+        reminderStateReady.value = false;
+        loadedReminderKey.value = "";
+        console.error("Failed to load reminder popup state:", err);
+      },
+    );
+  },
+  { immediate: true },
+);
+
+onUnmounted(() => {
+  reminderListenerVersion++;
+  stopReminderState?.();
+});
+
+function closePopup(markDismissed = false) {
+  const time = duePopup.value;
+  const uid = authenticatedUid.value;
+  const date = today.value;
+  if (time && markDismissed && uid &&
+      loadedReminderKey.value === reminderDocumentKey.value) {
+    // Suppress immediately, without waiting for the asynchronous write.
+    locallyDismissed.value = new Set([...locallyDismissed.value, time]);
+    void markReminderPopup(time, "dismissedAt", uid, date);
+  }
   duePopup.value = null;
 }
 
@@ -320,25 +412,54 @@ function playReminder() {
   tone.start();
   tone.stop(audioContext.currentTime + 2.5);
 }
+// Scheduled-minute popup is independent of the purple reminder card.
+// A primitive time value stays stable while the clock ticks every second.
+const eligiblePopupTime = computed(() => {
+  if (
+    !authenticatedUid.value ||
+    !settingsReady.value ||
+    !ready.value ||
+    !reminderSettings.value.enabled ||
+    !reminderStateReady.value ||
+    loadedReminderKey.value !== reminderDocumentKey.value
+  ) return null;
+
+  const time = `${clock.value.hour}:${clock.value.minute}`;
+  if (
+    locallyDismissed.value.has(time) ||
+    reminderStates.value[time]?.dismissedAt != null
+  ) return null;
+
+  return pendingDoses.value.some((dose) => dose.time === time) ? time : null;
+});
+
 watch(
-  reminderSlots,
-  (slots) => {
-    if (duePopup.value && !slots.some((s) => s.time === duePopup.value))
-      duePopup.value = null;
-    const due = slots.filter(
-      (slot) => slot.minutes === 0 && !notified.has(slotKey(slot.time)),
-    );
-    if (!due.length) return;
-    due.forEach((slot) => notified.add(slotKey(slot.time)));
-    closePopup();
-    duePopup.value = due[0].time;
-    popupTimer = setTimeout(closePopup, 10000);
-    playReminder();
+  eligiblePopupTime,
+  (time) => {
+    // End the popup when the minute ends, all doses are recorded,
+    // reminders are disabled, or dismissal arrives from Firestore.
+    if (!time) {
+      closePopup();
+      return;
+    }
+    if (duePopup.value === time) return;
+    duePopup.value = time;
+
+    // shownAt tracks the first display and prevents repeated sound.
+    // It does not suppress a popup which has not been dismissed.
+    if (
+      !locallyShown.value.has(time) &&
+      reminderStates.value[time]?.shownAt == null
+    ) {
+      locallyShown.value = new Set([...locallyShown.value, time]);
+      playReminder();
+      void markReminderPopup(time, "shownAt", authenticatedUid.value, today.value);
+    }
   },
   { immediate: true },
 );
+
 onUnmounted(() => {
-  clearTimeout(popupTimer);
   audioContext?.close();
 });
 function timeSlots(doses) {
@@ -493,23 +614,48 @@ function formatTime(time) {
         </div>
       </header>
 
-      <!-- Illustrated reminder banner -->
+      <!-- First-time setup or regular reminder banner -->
       <section
-        v-if="settingsReady && reminderSettings.enabled"
+        v-if="settingsReady && !loading && !error && !hasMedicines"
+        class="reminder-banner welcome-banner"
+      >
+        <div class="reminder-text">
+          <h2>Let's get started!</h2>
+          <p>Add your first medicine to start managing your daily routine.</p>
+        </div>
+        <img :src="elderlyMan" alt="" class="reminder-image" />
+        <div class="welcome-steps">
+          <h3>How to get started</h3>
+          <ol>
+            <li>Scan a medicine label or enter its details manually.</li>
+            <li>Review the details and your prescribed schedule.</li>
+            <li>Save to start tracking your medicines.</li>
+          </ol>
+        </div>
+        <button
+          type="button"
+          class="welcome-add-button"
+          @click="router.push({ path: '/elderly/medicine', query: { add: 'true' } })"
+        >Add Medicine</button>
+      </section>
+      <section
+        v-else-if="settingsReady && !loading && !error && hasMedicines && reminderSettings.enabled"
         class="reminder-banner"
       >
         <div class="reminder-text">
           <h2>Don't forget to take your medication!</h2>
           <p>Stay on schedule for better health.</p>
         </div>
-
-        <img
-          :src="elderlyWoman"
-          alt="Elderly woman holding medication and water"
-          class="reminder-image"
-        />
+        <img :src="elderlyWoman" alt="Elderly woman holding medication and water" class="reminder-image" />
       </section>
 
+      <p v-if="!hasMedicines && (settingsError || error || intakeError)" class="empty-schedule" role="alert">
+        {{ settingsError || error || intakeError }}
+      </p>
+      <p v-else-if="!hasMedicines && (!settingsReady || loading || intakeLoading)" class="empty-schedule">Loading schedule...</p>
+      <p v-else-if="!hasMedicines" class="empty-schedule">Your medication schedule and daily progress will appear here once you add a medicine.</p>
+
+      <template v-if="hasMedicines">
       <!-- Today's progress -->
       <section class="progress-card">
         <h2>Today's Progress</h2>
@@ -791,11 +937,12 @@ function formatTime(time) {
           </article>
         </div>
       </section>
+      </template>
     </main>
 
     <div
       v-if="duePopup"
-      class="reminder-overlay"
+      class="reminder-overlay popup-overlay"
       role="alertdialog"
       aria-label="Medication reminder"
     >
@@ -803,13 +950,13 @@ function formatTime(time) {
         <button
           class="dialog-close"
           aria-label="Close reminder"
-          @click="closePopup"
+          @click="closePopup(true)"
         >
           ×
         </button>
         <h2>It's medication time!</h2>
         <p>{{ formatTime(duePopup) }} — check your prescribed schedule.</p>
-        <button @click="closePopup()">View schedule</button>
+        <button @click="closePopup(true)"> Got it! </button>
       </div>
     </div>
 
@@ -995,6 +1142,48 @@ function formatTime(time) {
   height: 115%;
   object-fit: contain;
   object-position: right bottom;
+}
+
+/* ---------- First-time setup banner ---------- */
+.welcome-banner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+}
+.welcome-banner .reminder-text { width: auto; min-width: 0; }
+.welcome-banner .reminder-image {
+  position: static;
+  width: 100%;
+  height: 135px;
+  object-fit: contain;
+  object-position: center;
+  justify-self: center;
+  transform: scale(1.2);
+}
+.welcome-steps {
+  grid-column: 1 / -1;
+  border-top: 1px solid #d5c5e9;
+  padding-top: 12px;
+  color: #75628e;
+}
+.welcome-steps h3 { margin: 0 0 8px; font-size: 14px; color: #684398; }
+.welcome-steps ol { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.6; }
+.welcome-steps li + li { margin-top: 6px; }
+.welcome-add-button {
+  grid-column: 1 / -1;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #8053b6;
+  color: white;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 /* ---------- Today's progress ---------- */
@@ -1206,6 +1395,20 @@ button:focus-visible {
   display: grid;
   place-items: center;
   padding: 20px;
+}
+
+/* Fixed, viewport-centred so the reminder popup is horizontally
+   centred on mobile, tablet and desktop regardless of page layout. */
+.reminder-overlay.popup-overlay {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  margin: 0;
 }
 .reminder-dialog {
   background: white;

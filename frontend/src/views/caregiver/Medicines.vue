@@ -1,4 +1,3 @@
-
 <script setup>
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -7,20 +6,50 @@ import { displayName } from "../../utils/format";
 import FamilySelector from "../../components/FamilySelector.vue";
 
 const router = useRouter();
-
 const { selectedPatient, meds } = useFamily();
-
 const showAddSheet = ref(false);
 
 const isConnected = computed(
   () => selectedPatient.value?.status === "connected"
 );
-
 const patientName = computed(
   () => displayName(selectedPatient.value?.name) || "them"
 );
 
+/* ---------- Sort medicines ---------- */
+const sortBy = ref("latest");
+const sortOptions = [
+  { value: "latest", label: "Newest" },
+  { value: "oldest", label: "Oldest" },
+  { value: "az", label: "A–Z" },
+  { value: "za", label: "Z–A" },
+];
 
+function createdTime(med) {
+  const value = med.createdAt;
+  if (!value) return 0;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.seconds === "number") return value.seconds * 1000;
+  return new Date(value).getTime() || 0;
+}
+
+const sortedMeds = computed(() => {
+  const list = [...meds.value];
+  const compareNames = (a, b) =>
+    (a.name || "").localeCompare(b.name || "", undefined, {
+      sensitivity: "base",
+    });
+  switch (sortBy.value) {
+    case "az":
+      return list.sort(compareNames);
+    case "za":
+      return list.sort((a, b) => compareNames(b, a));
+    case "oldest":
+      return list.sort((a, b) => createdTime(a) - createdTime(b) || compareNames(a, b));
+    default:
+      return list.sort((a, b) => createdTime(b) - createdTime(a) || compareNames(a, b));
+  }
+});
 
 watch(
   () => selectedPatient.value?.id,
@@ -30,24 +59,20 @@ watch(
 );
 
 /* ---------- Add medicine ---------- */
-
 function startScan() {
   if (!isConnected.value) return;
-
   showAddSheet.value = false;
   router.push({ name: "CaregiverScanMedicine" });
 }
 
 function startManual() {
   if (!isConnected.value) return;
-
   showAddSheet.value = false;
   router.push({ name: "CaregiverManualMedicine" });
 }
 
 function viewMedicine(med) {
   if (!isConnected.value) return;
-
   router.push({
     name: "CaregiverMedicineDetails",
     params: { id: med.id },
@@ -55,37 +80,35 @@ function viewMedicine(med) {
 }
 
 /* ---------- Helpers ---------- */
-
 function medicineDescription(med) {
-  return [
-    med.purpose,
-    med.quantity,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return [med.purpose, med.quantity].filter(Boolean).join(" · ");
 }
 </script>
 
 <template>
   <section class="med-page">
     <h1>Medicines</h1>
-
-    <p class="page-description">
-      Manage medicines for your family member.
-    </p>
-
     <FamilySelector />
 
     <template v-if="isConnected">
       <div class="list-head">
         <h2>{{ patientName }}'s Medicines</h2>
-
-        <button
-          class="add-btn"
-          type="button"
-          @click="showAddSheet = true"
-        >
+        <button class="add-btn" type="button" @click="showAddSheet = true">
           + Add
+        </button>
+      </div>
+
+      <div v-if="meds.length" class="sort-chips" role="group" aria-label="Sort medicines">
+        <button
+          v-for="option in sortOptions"
+          :key="option.value"
+          type="button"
+          class="sort-chip"
+          :class="{ active: sortBy === option.value }"
+          :aria-pressed="sortBy === option.value"
+          @click="sortBy = option.value"
+        >
+          {{ option.label }}
         </button>
       </div>
 
@@ -97,7 +120,7 @@ function medicineDescription(med) {
 
       <div v-else class="med-list">
         <article
-          v-for="med in meds"
+          v-for="med in sortedMeds"
           :key="med.id"
           class="med-card"
           role="button"
@@ -108,45 +131,24 @@ function medicineDescription(med) {
           @keydown.space.prevent="viewMedicine(med)"
         >
           <div class="med-icon">
-            <svg
-              width="23"
-              height="23"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path
-                d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z"
-              />
+            <svg width="23" height="23" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <path d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z" />
               <path d="m8.5 8.5 7 7" />
             </svg>
           </div>
 
           <div class="med-details">
             <h3>{{ med.name }}</h3>
-
-            <p
-              v-if="medicineDescription(med)"
-              class="med-line"
-            >
+            <p v-if="medicineDescription(med)" class="med-line">
               {{ medicineDescription(med) }}
             </p>
           </div>
 
-          <svg
-            class="chevron"
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
+          <svg class="chevron" width="22" height="22" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round">
             <path d="m9 6 6 6-6 6" />
           </svg>
         </article>
@@ -155,59 +157,26 @@ function medicineDescription(med) {
 
     <template v-else-if="selectedPatient?.status === 'pending'">
       <p class="empty-message">
-        Waiting for {{ patientName }} to approve your
-        connection request.
+        Waiting for {{ patientName }} to approve your connection request.
       </p>
     </template>
 
     <template v-else>
       <p class="empty-message">
-        Select a connected family member above to see
-        their medicines.
+        Select a connected family member above to see their medicines.
       </p>
     </template>
   </section>
 
   <!-- Add medicine bottom sheet -->
-
-  <div
-    v-if="showAddSheet && isConnected"
-    class="sheet-overlay"
-    @click.self="showAddSheet = false"
-  >
-    <div
-      class="sheet"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Add medicine"
-    >
+  <div v-if="showAddSheet && isConnected" class="sheet-overlay"
+    @click.self="showAddSheet = false">
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Add medicine">
       <h2>Add medicine</h2>
-
       <p>Adding medicine for {{ patientName }}.</p>
-
-      <button
-        class="sheet-primary"
-        type="button"
-        @click="startScan"
-      >
-        Scan label
-      </button>
-
-      <button
-        class="sheet-secondary"
-        type="button"
-        @click="startManual"
-      >
-        Enter manually
-      </button>
-
-      <button
-        class="sheet-cancel"
-        type="button"
-        @click="showAddSheet = false"
-      >
-        Cancel
-      </button>
+      <button class="sheet-primary" type="button" @click="startScan">Scan label</button>
+      <button class="sheet-secondary" type="button" @click="startManual">Enter manually</button>
+      <button class="sheet-cancel" type="button" @click="showAddSheet = false">Cancel</button>
     </div>
   </div>
 </template>
@@ -222,12 +191,6 @@ function medicineDescription(med) {
   font-size: 23px;
   font-weight: 600;
   color: var(--text);
-}
-
-.page-description {
-  margin: 0 0 18px;
-  font-size: 13px;
-  color: var(--muted);
 }
 
 .list-head {
@@ -252,6 +215,44 @@ function medicineDescription(med) {
   font-size: 13px;
   line-height: 1.6;
   color: var(--muted);
+}
+
+/* ---------- Sort chips ---------- */
+.sort-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 18px;
+}
+
+.sort-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 15px;
+  border: 1px solid #ddd0ed;
+  border-radius: 999px;
+  background: white;
+  color: var(--primary-dark);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sort-chip.active {
+  background: #8965b6;
+  border-color: #8965b6;
+  color: white;
+  font-weight: 600;
+}
+
+.sort-chip:not(.active):hover {
+  background: var(--lavender);
 }
 
 .med-list {
@@ -317,8 +318,7 @@ function medicineDescription(med) {
   color: var(--muted);
 }
 
-/* ---------- Add medicine button ---------- */
-
+/* ---------- Add medicine button and bottom sheet ---------- */
 .add-btn {
   border: 0;
   border-radius: 12px;
@@ -331,8 +331,6 @@ function medicineDescription(med) {
   font-weight: 600;
   cursor: pointer;
 }
-
-/* ---------- Bottom sheet ---------- */
 
 .sheet-overlay {
   position: absolute;
@@ -400,5 +398,11 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 3px solid var(--primary-dark);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sort-chip {
+    transition: none;
+  }
 }
 </style>

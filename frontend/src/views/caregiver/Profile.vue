@@ -16,13 +16,6 @@ import elderlyPfp3 from "../../assets/3.png";
 import elderlyPfp4 from "../../assets/4.png";
 const elderlyAvatars = [elderlyPfp1, elderlyPfp2, elderlyPfp3, elderlyPfp4];
 
-const read = (key, fallback) => {
-  try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback;
-  } catch {
-    return fallback;
-  }
-};
 const profile = ref({
   name: "",
   email: "",
@@ -89,20 +82,6 @@ onMounted(() => {
 });
 onUnmounted(() => clearInterval(familyTimer));
 
-const settings = ref(
-  read("ubatcare-caregiver-settings", {
-    notifications: true,
-    sound: true,
-    followup: true,
-    caregiver: true,
-  }),
-);
-
-watch(
-  settings,
-  (v) => localStorage.setItem("ubatcare-caregiver-settings", JSON.stringify(v)),
-  { deep: true },
-);
 const modal = ref(""),
   draft = ref({}),
   selected = ref(0),
@@ -323,12 +302,6 @@ const fields = [
   ["email", "Email address"],
   ["dob", "Date of birth"],
 ];
-const toggles = [
-  ["notifications", "Medication status notifications"],
-  ["sound", "Notification sound"],
-  ["followup", "Overdue medication alerts"],
-  ["caregiver", "Family connection notifications"],
-];
 async function logout() {
   try {
     await signOut(auth);
@@ -344,18 +317,14 @@ async function logout() {
   <div class="profile-page uc-profile-content">
     <header class="profile-heading">
       <h1>My Profile</h1>
-      <button
-        class="icon settings-icon"
-        aria-label="Settings"
-        @click="modal = 'settings'"
-      >
+      <span class="icon settings-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path
             fill-rule="evenodd"
             d="M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.08-.98l2.11-1.65-2-3.46-2.49 1a7.3 7.3 0 0 0-1.69-.98L15 3H9l-.35 2.93c-.61.24-1.17.57-1.69.98l-2.49-1-2 3.46 2.11 1.65a6.5 6.5 0 0 0 0 1.96l-2.11 1.65 2 3.46 2.49-1c.52.41 1.08.74 1.69.98L9 21h6l.35-2.93c.61-.24 1.17-.57 1.69-.98l2.49 1 2-3.46-2.1-1.65zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"
           />
         </svg>
-      </button>
+      </span>
     </header>
     <section class="profile-hero">
       <button
@@ -558,16 +527,6 @@ async function logout() {
               <button class="primary" @click="modal = ''">Done</button>
             </template>
           </template>
-          <template v-else-if="modal === 'settings'"
-            ><h2>Settings</h2>
-            <label v-for="[key, label] in toggles" :key="key" class="toggle"
-              >{{ label
-              }}<input type="checkbox" v-model="settings[key]" /></label
-            ><small
-              >Preferences saved locally. Notification delivery is not connected
-              yet.</small
-            ></template
-          >
           <template v-else-if="modal === 'disconnect'">
             <h2>Disconnect family member?</h2>
             <p>Remove {{ displayName(active?.name) }} from your family list?</p>
@@ -841,10 +800,6 @@ strong {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  border: 0;
-  background: transparent;
-  color: var(--purple);
-  font-size: 25px;
   padding: 8px;
   min-width: 44px;
   min-height: 44px;
@@ -852,6 +807,7 @@ strong {
 
 .settings-icon {
   padding: 0;
+  color: var(--purple);
 }
 
 .settings-icon svg {
@@ -1084,28 +1040,6 @@ strong {
   font-size: 32px;
   letter-spacing: 4px;
   color: var(--purple);
-}
-
-/* ---------- Settings ---------- */
-
-.uc-sheet .toggle {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid #eee9f4;
-}
-
-.toggle:last-child {
-  border-bottom: none;
-}
-
-.toggle input {
-  accent-color: var(--purple);
-  width: 22px;
-  height: 22px;
-  flex-shrink: 0;
 }
 
 /* ---------- Accessibility ---------- */

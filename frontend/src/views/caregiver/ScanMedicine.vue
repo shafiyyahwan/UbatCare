@@ -166,10 +166,6 @@ function cancelScan() {
 
 /* ---------- Navigation ---------- */
 
-function goManual() {
-  router.push({ name: "CaregiverManualMedicine" });
-}
-
 function back() {
   if (step.value === "error") {
     step.value = "capture";
@@ -292,10 +288,6 @@ onUnmounted(() => {
         >
           Scan label
         </button>
-
-        <button class="btn btn-text" type="button" @click="goManual">
-          Enter details manually
-        </button>
       </template>
 
       <!-- 2. PROCESSING -->
@@ -325,10 +317,6 @@ onUnmounted(() => {
 
         <button class="btn btn-main" type="button" @click="step = 'capture'">
           Try again
-        </button>
-
-        <button class="btn btn-soft" type="button" @click="goManual">
-          Enter details manually
         </button>
       </template>
     </main>
