@@ -408,7 +408,7 @@ const fields = [
 const REMINDER_BEFORE_OPTIONS = [15, 30, 60];
 const OVERDUE_HIDE_OPTIONS = [15, 30, 60];
 
-const DEFAULT_REMINDER = { enabled: true, beforeMinutes: 15, overdueHideMinutes: 30, sound: true };
+const DEFAULT_REMINDER = { enabled: true, beforeMinutes: 15, overdueHideMinutes: 30 };
 const preferencesReady = ref(false);
 const reminderSaving = ref(false);
 function normaliseReminder(data = {}) {
@@ -417,7 +417,6 @@ function normaliseReminder(data = {}) {
     enabled: typeof data?.enabled === "boolean" ? data.enabled : true,
     beforeMinutes: valid(data?.beforeMinutes) ? data.beforeMinutes : 15,
     overdueHideMinutes: valid(data?.overdueHideMinutes) ? data.overdueHideMinutes : 30,
-    sound: typeof data?.sound === "boolean" ? data.sound : true,
   };
 }
 const savedReminder = ref({ ...DEFAULT_REMINDER });
@@ -1021,22 +1020,6 @@ onUnmounted(() => unsubscribe());
                       v-model.number="reminderDraft.overdueHideMinutes"
                       :disabled="!reminderDraft.enabled"
                     />
-                  </label>
-                </div>
-
-                <div class="reminder-row">
-                  <div class="reminder-text">
-                    <strong>Reminder sound</strong>
-                    <small>Play a sound with each reminder</small>
-                  </div>
-                  <label class="switch">
-                    <input
-                      v-model="reminderDraft.sound"
-                      type="checkbox"
-                      :disabled="!reminderDraft.enabled"
-                    />
-                    <span class="slider"></span>
-                    <span class="visually-hidden">Reminder sound</span>
                   </label>
                 </div>
 
