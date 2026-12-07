@@ -2,10 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
-  addDoc,
   arrayUnion,
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -124,10 +122,6 @@ onUnmounted(() => {
   if (unsubscribePatients) unsubscribePatients();
 });
 
-watch(selectedPatientId, () => {
-  closeMedModal();
-});
-
 async function linkPatient() {
   linkError.value = "";
   linkSuccess.value = "";
@@ -216,13 +210,13 @@ function patientInitial(patient) {
 
 /* ---------- Navigation ---------- */
 
-const activeTab = ref("home");
+function goMedicines() {
+  router.push("/caregiver/medicines");
+}
 
-const navItems = [
-  { id: "home", label: "Home" },
-  { id: "medicines", label: "Medicines" },
-  { id: "history", label: "History" },
-];
+function goReports() {
+  router.push("/caregiver/reports");
+}
 
 /* ---------- Medication management ---------- */
 
@@ -271,202 +265,6 @@ const lowStockMeds = computed(() =>
       Number(m.remainingQuantity ?? 0) <= Number(m.refillThreshold ?? 0),
   ),
 );
-
-/* ---------- Add / edit medication modal ---------- */
-
-const medModal = ref(false);
-const editingMedId = ref(null);
-const medSaving = ref(false);
-const medError = ref("");
-
-const medForm = ref({
-  name: "",
-  dosage: "",
-  scheduleTimes: "",
-  instructions: "",
-  totalQuantity: "",
-  remainingQuantity: "",
-  refillThreshold: "",
-});
-
-function openMedModal(med = null) {
-  editingMedId.value = med?.id || null;
-  medError.value = "";
-
-  medForm.value = med
-    ? {
-        name: med.name || "",
-        dosage: med.dosage || "",
-        scheduleTimes: (med.scheduleTimes || []).join(", "),
-        instructions: med.instructions || "",
-        totalQuantity: med.totalQuantity ?? "",
-        remainingQuantity: med.remainingQuantity ?? "",
-        refillThreshold: med.refillThreshold ?? "",
-      }
-    : {
-        name: "",
-        dosage: "",
-        scheduleTimes: "",
-        instructions: "",
-        totalQuantity: "",
-        remainingQuantity: "",
-        refillThreshold: "",
-      };
-
-  medModal.value = true;
-}
-
-function closeMedModal() {
-  medModal.value = false;
-  editingMedId.value = null;
-  scanResult.value = null;
-  scanning.value = false;
-  scanError.value = "";
-}
-
-function parseScheduleTimes(raw) {
-  return raw
-    .split(/[,\s]+/)
-    .map((t) => t.trim())
-    .filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
-}
-
-async function saveMed() {
-  medError.value = "";
-
-  const f = medForm.value;
-  const times = parseScheduleTimes(f.scheduleTimes);
-
-  if (!f.name.trim() || !f.dosage.trim()) {
-    medError.value = "Please fill in the medicine name and dosage.";
-    return;
-  }
-  if (!times.length) {
-    medError.value =
-      "Enter at least one valid schedule time in 24h format, e.g. 08:00, 20:00.";
-    return;
-  }
-
-  const currentUser = auth.currentUser;
-  if (!currentUser || !selectedPatientId.value) {
-    medError.value = "Please choose a family member first.";
-    return;
-  }
-
-  medSaving.value = true;
-
-  const payload = {
-    elderlyId: selectedPatientId.value,
-    caregiverId: currentUser.uid,
-    name: f.name.trim(),
-    dosage: f.dosage.trim(),
-    scheduleTimes: times,
-    instructions: f.instructions.trim(),
-    totalQuantity: Number(f.totalQuantity) || 0,
-    remainingQuantity: Number(f.remainingQuantity) || 0,
-    refillThreshold: Number(f.refillThreshold) || 0,
-  };
-
-  try {
-    if (editingMedId.value) {
-      await updateDoc(doc(db, "medications", editingMedId.value), payload);
-    } else {
-      payload.active = true;
-      payload.createdAt = new Date().toISOString();
-      await addDoc(collection(db, "medications"), payload);
-    }
-    medModal.value = false;
-  } catch {
-    medError.value = "Could not save. Please try again.";
-  } finally {
-    medSaving.value = false;
-  }
-}
-
-async function removeMed(med) {
-  if (!window.confirm(`Remove "${med.name}" from ${selectedPatient.value?.name || "their"}'s medicine list?`)) {
-    return;
-  }
-
-  try {
-    // Soft delete keeps history intact.
-    await updateDoc(doc(db, "medications", med.id), { active: false });
-  } catch {
-    window.alert("Could not remove the medication. Please try again.");
-  }
-}
-
-/* ---------- AI label scanner ---------- */
-
-const scanning = ref(false);
-const scanError = ref("");
-const scanResult = ref(null);
-const scanFile = ref(null);
-
-function onScanFileChange(event) {
-  scanFile.value = event.target.files?.[0] || null;
-  scanError.value = "";
-}
-
-async function scanLabel() {
-  scanError.value = "";
-  scanResult.value = null;
-
-  if (!scanFile.value) {
-    scanError.value = "Choose a medicine label photo first.";
-    return;
-  }
-
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    scanError.value = "You are signed out. Please sign in again.";
-    return;
-  }
-
-  scanning.value = true;
-
-  try {
-    const token = await currentUser.getIdToken();
-    const formData = new FormData();
-    formData.append("image", scanFile.value);
-
-    const response = await fetch(
-      "http://localhost:5000/api/caregiver/scan-label",
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      },
-    );
-
-    if (!response.ok) {
-      throw new Error(`Scanner responded with ${response.status}`);
-    }
-
-    const data = await response.json();
-
-    scanResult.value = data;
-    medForm.value.name = data.name || medForm.value.name;
-    medForm.value.dosage = data.dosage || medForm.value.dosage;
-    medForm.value.instructions = data.instructions || medForm.value.instructions;
-    if (Array.isArray(data.scheduleTimes) && data.scheduleTimes.length) {
-      medForm.value.scheduleTimes = data.scheduleTimes.join(", ");
-    }
-    if (data.totalQuantity != null) {
-      medForm.value.totalQuantity = data.totalQuantity;
-    }
-    if (data.refillThreshold != null) {
-      medForm.value.refillThreshold = data.refillThreshold;
-    }
-  } catch (err) {
-    scanError.value =
-      err.message?.includes("Failed to fetch")
-        ? "Cannot reach the scanner service. Is the backend running on port 5000?"
-        : "Scanning failed. Please verify the label photo and try again.";
-  } finally {
-    scanning.value = false;
-  }
-}
 
 /* ---------- Live adherence and history ---------- */
 
@@ -701,7 +499,7 @@ function signOut() {
           <section class="schedule">
             <div class="section-head">
               <h2>Today's Medicines</h2>
-              <button class="see-all" @click="activeTab = 'medicines'">
+              <button class="see-all" @click="goMedicines">
                 Manage
               </button>
             </div>
@@ -747,119 +545,11 @@ function signOut() {
             </div>
           </section>
         </template>
-
-        <!-- MEDICINES TAB: full management -->
-        <section v-if="activeTab === 'medicines'" class="schedule">
-          <div class="section-head">
-            <h2>Their Medicines</h2>
-            <button class="see-all" @click="openMedModal()">
-              + Add Medicine
-            </button>
-          </div>
-
-          <p v-if="loadingMeds" class="empty">Loading medicines...</p>
-
-          <p v-else-if="meds.length === 0" class="empty">
-            No medicines yet. Use the button above to add one for
-            {{ selectedPatient.name || "them" }}.
-          </p>
-
-          <div v-else class="med-list">
-            <article
-              v-for="med in meds"
-              :key="med.id"
-              class="med-card"
-            >
-              <div class="med-icon">
-                <svg
-                  width="23"
-                  height="23"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z" />
-                  <path d="m8.5 8.5 7 7" />
-                </svg>
-              </div>
-
-              <div class="med-details">
-                <h3>{{ med.name }}</h3>
-                <p>{{ med.dosage }}</p>
-                <p class="med-time">{{ formatSchedule(med.scheduleTimes) }}</p>
-                <p v-if="med.instructions">{{ med.instructions }}</p>
-                <p class="med-stock">
-                  Left in supply: {{ med.remainingQuantity }} of {{ med.totalQuantity }}
-                </p>
-              </div>
-
-              <div class="med-actions">
-                <span
-                  v-if="Number(med.remainingQuantity ?? 0) <= Number(med.refillThreshold ?? 0)"
-                  class="status status-low"
-                >
-                  Low
-                </span>
-                <button class="ghost-btn" @click="openMedModal(med)">Edit</button>
-                <button class="ghost-btn danger" @click="removeMed(med)">Remove</button>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <!-- HISTORY TAB: live adherence -->
-        <section v-if="activeTab === 'history'" class="tab-page">
-          <h1>Medicine Log</h1>
-          <p class="page-description">
-            See when {{ selectedPatient.name || "they" }} took their medicine.
-          </p>
-
-          <p v-if="loadingLogs" class="empty">Loading records...</p>
-
-          <p v-else-if="doseLogs.length === 0" class="empty">
-            No records yet. Once your family member takes their medicine, it will appear here.
-          </p>
-
-          <div v-else class="med-list">
-            <article v-for="log in doseLogs" :key="log.id" class="med-card">
-              <div class="med-details">
-                <h3>{{ log.medName || log.medicationName || "Medicine taken" }}</h3>
-                <p v-if="log.scheduledTime">Planned time: {{ log.scheduledTime }}</p>
-                <p>Taken at: {{ formatLogTime(log.takenAt) }}</p>
-              </div>
-
-              <span
-                class="status"
-                :class="{
-                  'status-taken': logStatus(log) === 'TAKEN',
-                  'status-pending': logStatus(log) === 'PENDING',
-                  'status-low': logStatus(log) === 'MISSED',
-                }"
-              >
-                {{ logStatus(log) }}
-              </span>
-            </article>
-          </div>
-        </section>
       </template>
 
-      <!-- No patient linked yet: tabs still respond with guidance -->
+      <!-- No patient linked yet -->
       <template v-if="!selectedPatient">
-        <section v-if="activeTab === 'medicines'" class="tab-page">
-          <h1>Their Medicines</h1>
-          <p class="page-description">Choose a family member to manage their medicines.</p>
-          <p class="empty">
-            No family member selected yet. Connect with their 6-digit code above,
-            then tap their name under My Family.
-          </p>
-        </section>
-
-        <section v-else-if="activeTab === 'history'" class="tab-page">
-          <h1>Medicine Log</h1>
-          <p class="page-description">Choose a family member to see their medicine log.</p>
+        <section class="tab-page">
           <p class="empty">
             No family member selected yet. Connect with their 6-digit code above,
             then tap their name under My Family.
@@ -869,132 +559,6 @@ function signOut() {
 
 
     </main>
-
-    <!-- Add / edit medication modal -->
-    <div v-if="medModal" class="reminder-overlay" role="dialog" aria-label="Medicine form">
-      <div class="reminder-dialog med-dialog">
-        <div class="dialog-head">
-          <h2>{{ editingMedId ? "Edit Medicine" : "Add a Medicine" }}</h2>
-          <button class="dialog-close" aria-label="Close" @click="closeMedModal">×</button>
-        </div>
-
-        <!-- AI label scanner -->
-        <div class="scan-box">
-          <h3>Scan the Label</h3>
-          <p>Take a photo of the medicine box or label, and we'll fill in the details for you to check.</p>
-
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            aria-label="Medicine label photo"
-            @change="onScanFileChange"
-          />
-
-          <button class="dialog-btn" type="button" :disabled="scanning" @click="scanLabel">
-            {{ scanning ? "Scanning..." : "Scan" }}
-          </button>
-
-          <p v-if="scanError" class="banner-error dark">{{ scanError }}</p>
-          <p v-if="scanResult" class="banner-success dark">
-            Done! Please check the details below and correct anything if needed.
-          </p>
-        </div>
-
-        <form @submit.prevent="saveMed" novalidate>
-          <div class="dialog-field">
-            <label for="med-name">Name</label>
-            <input id="med-name" v-model="medForm.name" type="text" placeholder="Medicine name" />
-          </div>
-
-          <div class="dialog-field">
-            <label for="med-dosage">Dosage</label>
-            <input id="med-dosage" v-model="medForm.dosage" type="text" placeholder="e.g. 500 mg · 1 tablet" />
-          </div>
-
-          <div class="dialog-field">
-            <label for="med-times">Times they take it (e.g. 08:00, 20:00)</label>
-            <input id="med-times" v-model="medForm.scheduleTimes" type="text" placeholder="e.g. 08:00, 20:00" />
-          </div>
-
-          <div class="dialog-field">
-            <label for="med-instructions">Instructions</label>
-            <input id="med-instructions" v-model="medForm.instructions" type="text" placeholder="e.g. After food" />
-          </div>
-
-          <div class="dialog-grid">
-            <div class="dialog-field">
-              <label for="med-total">How many they have</label>
-              <input id="med-total" v-model="medForm.totalQuantity" type="number" min="0" placeholder="30" />
-            </div>
-
-            <div class="dialog-field">
-              <label for="med-remaining">Amount left</label>
-              <input id="med-remaining" v-model="medForm.remainingQuantity" type="number" min="0" placeholder="12" />
-            </div>
-
-            <div class="dialog-field">
-              <label for="med-threshold">Alert me at</label>
-              <input id="med-threshold" v-model="medForm.refillThreshold" type="number" min="0" placeholder="5" />
-            </div>
-          </div>
-
-          <p v-if="medError" class="banner-error dark" role="alert">{{ medError }}</p>
-
-          <button type="submit" class="dialog-btn wide" :disabled="medSaving">
-            {{ medSaving ? "Saving..." : editingMedId ? "Save Changes" : "Add Medicine" }}
-          </button>
-        </form>
-      </div>
-    </div>
-
-    <!-- Fixed bottom navigation -->
-    <nav class="bottom-nav" aria-label="Main navigation">
-      <button
-        v-for="item in navItems"
-        :key="item.id"
-        type="button"
-        class="nav-item"
-        :class="{ active: activeTab === item.id }"
-        :aria-current="activeTab === item.id ? 'page' : undefined"
-        @click="activeTab = item.id"
-      >
-        <div class="nav-icon">
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <!-- Home -->
-            <template v-if="item.id === 'home'">
-              <path d="m3 10 9-7 9 7" />
-              <path d="M5 9v12h14V9" />
-              <path d="M9 21v-7h6v7" />
-            </template>
-
-            <!-- Medicines -->
-            <template v-else-if="item.id === 'medicines'">
-              <path d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z" />
-              <path d="m8.5 8.5 7 7" />
-            </template>
-
-            <!-- History -->
-            <template v-else>
-              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-              <path d="M3 3v5h5" />
-              <path d="M12 7v5l3 2" />
-            </template>
-          </svg>
-        </div>
-
-        <span>{{ item.label }}</span>
-      </button>
-    </nav>
   </div>
 </template>
 

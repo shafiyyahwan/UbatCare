@@ -3,7 +3,7 @@ import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { useMedication } from "../../composables/useMedication";
 import { onAuthStateChanged } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, onSnapshot } from "firebase/firestore";
 import elderlyWoman from "../../assets/elderly-woman.png";
 import { auth, db } from "../../firebase";
 
@@ -13,26 +13,52 @@ const user = ref({
   name: "",
 });
 
-const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+const reminderSettings = ref({
+  enabled: true,
+  beforeMinutes: 15,
+  overdueHideMinutes: 30,
+  sound: true,
+});
+const settingsReady = ref(false);
+const settingsError = ref("");
+let stopProfile;
+const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+  stopProfile?.();
+  settingsReady.value = false;
+  settingsError.value = "";
+  user.value.name = "";
   if (!currentUser) {
     router.push("/login");
     return;
   }
-
-  try {
-    const snapshot = await getDoc(
-      doc(db, "users", currentUser.uid)
-    );
-
-    if (snapshot.exists()) {
-      user.value.name = snapshot.data().name || "User";
-    }
-  } catch (err) {
-    console.error("Failed to load profile:", err);
-  }
+  stopProfile = onSnapshot(
+    doc(db, "users", currentUser.uid),
+    (snapshot) => {
+      if (auth.currentUser?.uid !== currentUser.uid) return;
+      const data = snapshot.data() || {};
+      user.value.name = data.name || "User";
+      const r = data.reminderSettings || {};
+      const valid = (v, fallback) =>
+        Number.isInteger(v) && v >= 1 && v <= 60 ? v : fallback;
+      reminderSettings.value = {
+        enabled: r.enabled !== false,
+        beforeMinutes: valid(r.beforeMinutes, 15),
+        overdueHideMinutes: valid(r.overdueHideMinutes, 30),
+        sound: r.sound !== false,
+      };
+      settingsReady.value = true;
+      settingsError.value = "";
+    },
+    () => {
+      settingsReady.value = false;
+      settingsError.value = "Unable to load reminder settings.";
+    },
+  );
 });
-
-onUnmounted(() => unsubscribe());
+onUnmounted(() => {
+  unsubscribe();
+  stopProfile?.();
+});
 
 /* ---------- Date and greeting ---------- */
 
@@ -48,7 +74,7 @@ onMounted(() => {
 onUnmounted(() => clearInterval(timer));
 
 const greeting = computed(() => {
-  const hour = now.value.getHours();
+  const hour = Number(clock.value.hour);
 
   if (hour < 12) return "Good morning";
   if (hour < 18) return "Good afternoon";
@@ -57,6 +83,7 @@ const greeting = computed(() => {
 
 const currentDate = computed(() =>
   now.value.toLocaleDateString("en-GB", {
+    timeZone: "Asia/Kuala_Lumpur",
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -67,13 +94,57 @@ const currentDate = computed(() =>
 /* ---------- Medication data ---------- */
 
 // One medicine object may carry several scheduled times.
-const { meds, intake } = useMedication();
+const {
+  meds,
+  intake,
+  recordIntake,
+  undoIntake,
+  loading,
+  error,
+  intakeLoading,
+  intakeError,
+} = useMedication();
+const saving = ref(false);
+const saveError = ref("");
+const ready = computed(
+  () =>
+    !loading.value &&
+    !intakeLoading.value &&
+    !error.value &&
+    !intakeError.value,
+);
+const dateKey = computed(() =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
+    .formatToParts(now.value)
+    .filter((p) => p.type !== "literal")
+    .reduce((a, p) => ({ ...a, [p.type]: p.value }), {}),
+);
+const today = computed(
+  () => `${dateKey.value.year}-${dateKey.value.month}-${dateKey.value.day}`,
+);
+const clock = computed(() =>
+  Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kuala_Lumpur",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(now.value)
+      .map((p) => [p.type, p.value]),
+  ),
+);
 
 // Intake records are stored separately, keyed "medId|time", so
 // editing or deleting medicines keeps previous intake history.
 
 function intakeKey(medId, time) {
-  return `${medId}|${time}`;
+  return `${medId}|${today.value}|${time}`;
 }
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -85,9 +156,9 @@ const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 // invalid or empty times are ignored so one bad record cannot break Home.
 const doses = computed(() =>
   meds.value
-    .filter((med) => med.status !== "draft" && med.remindersEnabled !== false)
+    .filter((med) => med.status !== "draft")
     .flatMap((med) =>
-      (med.times || [])
+      [...new Set(med.times || [])]
         .filter((time) => typeof time === "string" && TIME_PATTERN.test(time))
         .map((time) => {
           const hour = Number(time.split(":")[0]);
@@ -100,10 +171,20 @@ const doses = computed(() =>
             // Scanned medicines show the instruction exactly as printed on the label.
             purpose: med.purpose || med.dosage_instruction || "",
             dosage:
-              [med.strength, med.quantity].filter(Boolean).join(" · ") || "—",
+              [med.manual?.amount, med.manual?.unit]
+                .filter((v) => v != null && v !== "")
+                .join(" ") ||
+              med.quantity ||
+              "—",
             time,
             period: hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Night",
             taken: !!record.taken,
+            status: record.status || "",
+            withFood:
+              String(med.meal_instruction || "")
+                .trim()
+                .toLowerCase() === "with food",
+            remindersEnabled: med.remindersEnabled !== false,
             takenAt: record.takenAt || null,
           };
         }),
@@ -116,7 +197,12 @@ const takenCount = computed(
   () => doses.value.filter((med) => med.taken).length,
 );
 
-const remainingCount = computed(() => totalCount.value - takenCount.value);
+const missedCount = computed(
+  () => doses.value.filter((m) => m.status === "missed").length,
+);
+const remainingCount = computed(
+  () => totalCount.value - takenCount.value - missedCount.value,
+);
 
 const progressPercent = computed(() =>
   totalCount.value
@@ -132,16 +218,34 @@ const dashOffset = computed(
 
 const pendingDoses = computed(() =>
   doses.value
-    .filter((med) => !med.taken)
+    .filter((med) => !med.status && med.remindersEnabled)
     .sort((a, b) => a.time.localeCompare(b.time)),
 );
 function minutesUntil(time) {
   const [h, m] = time.split(":").map(Number);
-  return h * 60 + m - now.value.getHours() * 60 - now.value.getMinutes();
+  return (
+    h * 60 + m - Number(clock.value.hour) * 60 - Number(clock.value.minute)
+  );
+}
+const dismissed = ref(new Set());
+function slotKey(time) {
+  return `${auth.currentUser?.uid}|${today.value}|${time}`;
+}
+function dismissReminder(time) {
+  dismissed.value = new Set([...dismissed.value, slotKey(time)]);
+  if (duePopup.value === time) closePopup();
 }
 const reminderSlots = computed(() =>
-  [...new Set(pendingDoses.value.map((m) => m.time))]
-    .filter((time) => minutesUntil(time) <= 15)
+  (!settingsReady.value || !ready.value || !reminderSettings.value.enabled
+    ? []
+    : [...new Set(pendingDoses.value.map((m) => m.time))]
+  )
+    .filter(
+      (time) =>
+        minutesUntil(time) <= reminderSettings.value.beforeMinutes &&
+        minutesUntil(time) > -reminderSettings.value.overdueHideMinutes &&
+        !dismissed.value.has(slotKey(time)),
+    )
     .map((time) => ({
       time,
       minutes: minutesUntil(time),
@@ -150,9 +254,22 @@ const reminderSlots = computed(() =>
 );
 const duePopup = ref(null);
 const notified = new Set();
+let popupTimer;
+function closePopup() {
+  clearTimeout(popupTimer);
+  duePopup.value = null;
+}
+
 let audioContext;
 async function enableSound() {
   try {
+    if (
+      !settingsReady.value ||
+      !reminderSettings.value.enabled ||
+      !reminderSettings.value.sound ||
+      soundEnabled.value
+    )
+      return;
     const Audio = window.AudioContext || window.webkitAudioContext;
     if (!Audio) return;
     audioContext ||= new Audio();
@@ -163,30 +280,42 @@ async function enableSound() {
   }
 }
 const soundEnabled = ref(false);
+onMounted(() => window.addEventListener("click", enableSound));
+onUnmounted(() => window.removeEventListener("click", enableSound));
 function playReminder() {
-  if (!audioContext || audioContext.state !== "running") return;
+  if (
+    !reminderSettings.value.sound ||
+    !audioContext ||
+    audioContext.state !== "running"
+  )
+    return;
   const tone = audioContext.createOscillator();
   const volume = audioContext.createGain();
   tone.frequency.value = 660;
   volume.gain.value = 0.08;
   tone.connect(volume).connect(audioContext.destination);
   tone.start();
-  tone.stop(audioContext.currentTime + 0.35);
+  tone.stop(audioContext.currentTime + 2.5);
 }
 watch(
   reminderSlots,
   (slots) => {
+    if (duePopup.value && !slots.some((s) => s.time === duePopup.value))
+      duePopup.value = null;
     const due = slots.filter(
-      (slot) => slot.minutes === 0 && !notified.has(slot.time),
+      (slot) => slot.minutes === 0 && !notified.has(slotKey(slot.time)),
     );
     if (!due.length) return;
-    due.forEach((slot) => notified.add(slot.time));
+    due.forEach((slot) => notified.add(slotKey(slot.time)));
+    closePopup();
     duePopup.value = due[0].time;
+    popupTimer = setTimeout(closePopup, 10000);
     playReminder();
   },
   { immediate: true },
 );
 onUnmounted(() => {
+  clearTimeout(popupTimer);
   audioContext?.close();
 });
 function timeSlots(doses) {
@@ -211,44 +340,67 @@ function toggleGroup(period) {
     ? expanded.value.filter((item) => item !== period)
     : [...expanded.value, period];
 }
-function groupState(group) {
-  return group.doses.every((m) => m.taken)
-    ? "checked"
-    : group.doses.some((m) => m.taken)
-      ? "mixed"
-      : "empty";
-}
-function toggleDose(med) {
-  if (med.taken) {
-    if (window.confirm("Remove this intake record?")) {
-      delete intake[med.key];
-    }
-  } else if (
-    isDue(med.time) &&
-    window.confirm("Confirm this dose has already been taken?")
-  )
-    markTaken(med.key);
-}
-function toggleAll(group) {
-  if (groupState(group) === "checked") return;
-  const due = group.doses.filter((m) => !m.taken && isDue(m.time));
-  if (
-    due.length &&
-    window.confirm(
-      "Confirm all " +
-        due.length +
-        " due, unrecorded doses in this group have actually been taken?",
-    )
-  ) {
-    due.forEach((m) => markTaken(m.key));
+async function saveAction(action) {
+  if (saving.value || !ready.value) return;
+  saving.value = true;
+  saveError.value = "";
+  try {
+    await action();
+  } catch (e) {
+    saveError.value = e.message || "Unable to save intake.";
+  } finally {
+    saving.value = false;
   }
 }
+const intakeModal = ref(null);
+const selectedStatus = ref("");
+function toggleDose(med) {
+  if (!ready.value || saving.value || (!med.status && !canOpen(med.time)))
+    return;
+  selectedStatus.value = med.status || "";
+  saveError.value = "";
+  intakeModal.value = { med, date: today.value, uid: auth.currentUser?.uid };
+}
+async function submitIntake(status) {
+  const entry = intakeModal.value;
+  if (
+    !entry ||
+    entry.uid !== auth.currentUser?.uid ||
+    entry.date !== today.value
+  ) {
+    intakeModal.value = null;
+    return;
+  }
+  if (status !== "undo" && !isDue(entry.med.time)) {
+    saveError.value = "Recording opens at the scheduled time.";
+    return;
+  }
+  await saveAction(async () => {
+    if (status === "undo") await undoIntake(entry.med, entry.date);
+    else await recordIntake(entry.med, entry.date, status);
+    intakeModal.value = null;
+  });
+}
 function isDue(time) {
-  const [h, m] = time.split(":").map(Number);
-  return now.value.getHours() * 60 + now.value.getMinutes() >= h * 60 + m;
+  return minutesUntil(time) <= 0;
+}
+function canOpen(time) {
+  return (
+    isDue(time) ||
+    (settingsReady.value &&
+      reminderSettings.value.enabled &&
+      minutesUntil(time) <= reminderSettings.value.beforeMinutes)
+  );
 }
 function doseStatus(med) {
-  return med.taken ? "Taken" : isDue(med.time) ? "Not recorded" : "Upcoming";
+  return (
+    { taken: "Taken", taken_late: "Taken Late", missed: "Missed" }[
+      med.status
+    ] ||
+    (minutesUntil(med.time) <= -reminderSettings.value.overdueHideMinutes
+      ? "Overdue"
+      : "Pending")
+  );
 }
 
 /* ---------- Helpers ---------- */
@@ -259,323 +411,314 @@ function formatTime(time) {
 
   return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${period}`;
 }
-
-function markTaken(key) {
-  if (!intake[key] && isDue(key.split("|")[1])) {
-    intake[key] = { taken: true, takenAt: new Date().toISOString() };
-  }
-}
-
 </script>
 
 <template>
   <div class="dashboard">
     <!-- Scrollable content -->
     <main class="dash-scroll">
-        <!-- Header -->
-        <header class="header">
-          <div>
-            <p class="date">{{ currentDate }}</p>
-            <h1>{{ greeting }},</h1>
-            <h1 class="user-name">{{ user.name }}!</h1>
-          </div>
+      <!-- Header -->
+      <header class="header">
+        <div>
+          <p class="date">{{ currentDate }}</p>
+          <h1>{{ greeting }},</h1>
+          <h1 class="user-name">{{ user.name }}!</h1>
+        </div>
+      </header>
 
-          <button
-            class="avatar"
-            aria-label="View profile"
-            @click="router.push('/elderly/profile')"
-          >
-            {{ user.name.charAt(0) }}
-          </button>
-        </header>
+      <!-- Illustrated reminder banner -->
+      <section
+        v-if="settingsReady && reminderSettings.enabled"
+        class="reminder-banner"
+      >
+        <div class="reminder-text">
+          <h2>Don't forget to take your medication!</h2>
+          <p>Stay on schedule for better health.</p>
+        </div>
 
-        <!-- Illustrated reminder banner -->
-        <section class="reminder-banner">
-          <div class="reminder-text">
-            <h2>Don't forget to take your medication!</h2>
-            <p>Stay on schedule for better health.</p>
-          </div>
+        <img
+          :src="elderlyWoman"
+          alt="Elderly woman holding medication and water"
+          class="reminder-image"
+        />
+      </section>
 
-          <img
-            :src="elderlyWoman"
-            alt="Elderly woman holding medication and water"
-            class="reminder-image"
-          />
-        </section>
+      <!-- Today's progress -->
+      <section class="progress-card">
+        <h2>Today's Progress</h2>
 
-        <!-- Today's progress -->
-        <section class="progress-card">
-          <h2>Today's Progress</h2>
-
-          <div class="progress-content">
-            <div class="progress-chart">
-              <svg viewBox="0 0 120 120">
-                <!-- Background ring -->
-                <circle
-                  cx="60"
-                  cy="60"
-                  r="50"
-                  fill="none"
-                  stroke="#e8ddf8"
-                  stroke-width="11"
-                />
-
-                <!-- Dynamic progress ring -->
-                <circle
-                  v-if="takenCount > 0"
-                  class="progress-ring"
-                  cx="60"
-                  cy="60"
-                  r="50"
-                  fill="none"
-                  stroke="#8b5cc7"
-                  stroke-width="11"
-                  stroke-linecap="round"
-                  :stroke-dasharray="circumference"
-                  :stroke-dashoffset="dashOffset"
-                  transform="rotate(-90 60 60)"
-                />
-
-                <text x="60" y="58" text-anchor="middle" class="chart-number">
-                  {{ takenCount }}/{{ totalCount }}
-                </text>
-
-                <text x="60" y="76" text-anchor="middle" class="chart-label">
-                  Taken
-                </text>
-              </svg>
-            </div>
-
-            <div class="progress-info">
-              <div class="progress-stat">
-                <span class="stat-dot taken-dot"></span>
-                <div>
-                  <strong>{{ takenCount }}</strong>
-                  <p>Taken</p>
-                </div>
-              </div>
-
-              <div class="progress-stat">
-                <span class="stat-dot remaining-dot"></span>
-                <div>
-                  <strong>{{ remainingCount }}</strong>
-                  <p>Remaining</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <p class="progress-message">
-            {{ progressPercent }}% of today's schedule completed
-          </p>
-        </section>
-
-        <!-- Visible only near or after scheduled time -->
-        <section
-          v-for="slot in reminderSlots"
-          :key="slot.time"
-          class="compact-reminder"
-        >
-          <div class="reminder-heading">
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path
-                d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"
+        <div class="progress-content">
+          <div class="progress-chart">
+            <svg viewBox="0 0 120 120">
+              <!-- Background ring -->
+              <circle
+                cx="60"
+                cy="60"
+                r="50"
+                fill="none"
+                stroke="#e8ddf8"
+                stroke-width="11"
               />
+
+              <!-- Dynamic progress ring -->
+              <circle
+                v-if="takenCount > 0"
+                class="progress-ring"
+                cx="60"
+                cy="60"
+                r="50"
+                fill="none"
+                stroke="#8b5cc7"
+                stroke-width="11"
+                stroke-linecap="round"
+                :stroke-dasharray="circumference"
+                :stroke-dashoffset="dashOffset"
+                transform="rotate(-90 60 60)"
+              />
+
+              <text x="60" y="58" text-anchor="middle" class="chart-number">
+                {{ takenCount }}/{{ totalCount }}
+              </text>
+
+              <text x="60" y="76" text-anchor="middle" class="chart-label">
+                Taken
+              </text>
             </svg>
-            Medication Reminder
-          </div>
-          <div class="reminder-inner" aria-live="polite">
-            <p>
-              {{
-                slot.minutes > 0
-                  ? `Due in ${slot.minutes} minute${slot.minutes === 1 ? "" : "s"}`
-                  : slot.minutes === 0
-                    ? "It's medication time!"
-                    : "Intake not recorded"
-              }}
-            </p>
-            <strong>{{ formatTime(slot.time) }}</strong>
-            <p>
-              {{ slot.doses.length }} unrecorded scheduled
-              {{ slot.doses.length === 1 ? "dose" : "doses" }}
-            </p>
-            <p>{{ slot.doses.map((m) => m.name).join(", ") }}</p>
-          </div>
-        </section>
-        <section class="schedule">
-          <div class="section-head">
-            <h2>Today's Schedule</h2>
-            <button class="see-all" @click="router.push('/elderly/medicine')">
-              View all
-            </button>
           </div>
 
-          <p v-if="!timeline.length" class="empty-schedule">
-            No medicines scheduled yet. Go to Medicines to add one.
+          <div class="progress-info">
+            <div class="progress-stat">
+              <span class="stat-dot taken-dot"></span>
+              <div>
+                <strong>{{ takenCount }}</strong>
+                <p>Taken</p>
+              </div>
+            </div>
+
+            <div class="progress-stat">
+              <span class="stat-dot remaining-dot"></span>
+              <div>
+                <strong>{{ remainingCount }}</strong>
+                <p>Remaining</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p v-if="missedCount" class="progress-message">
+          {{ missedCount }} Missed
+        </p>
+
+        <p class="progress-message">
+          {{ progressPercent }}% of today's schedule completed
+        </p>
+      </section>
+
+      <!-- Visible only near or after scheduled time -->
+      <section
+        v-for="slot in reminderSlots"
+        :key="slot.time"
+        class="compact-reminder"
+      >
+        <div class="reminder-heading">
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+          </svg>
+          Medication Reminder
+          <button
+            class="close-reminder"
+            aria-label="Dismiss reminder"
+            @click="dismissReminder(slot.time)"
+          >
+            ×
+          </button>
+        </div>
+        <div class="reminder-inner" aria-live="polite">
+          <p>
+            {{
+              slot.minutes > 0
+                ? `Due in ${slot.minutes} minute${slot.minutes === 1 ? "" : "s"}`
+                : slot.minutes === 0
+                  ? "It's medication time!"
+                  : `Overdue by ${-slot.minutes} minute${slot.minutes === -1 ? "" : "s"}`
+            }}
           </p>
+          <strong>{{ formatTime(slot.time) }}</strong>
+          <p>
+            {{ slot.doses.length }} unrecorded scheduled
+            {{ slot.doses.length === 1 ? "dose" : "doses" }}
+          </p>
+          <p>{{ slot.doses.map((m) => m.name).join(", ") }}</p>
+          <p v-if="slot.doses.some((m) => m.withFood)" class="meal-note">
+            Don't forget your meal!
+          </p>
+        </div>
+      </section>
+      <section class="schedule">
+        <div class="section-head">
+          <h2>Today's Schedule</h2>
+          <button class="see-all" @click="router.push('/elderly/medicine')">
+            View all
+          </button>
+        </div>
 
-          <div class="period-list">
-            <article
-              v-for="group in timeline"
-              :key="group.period"
-              class="period-card"
-              :class="group.period.toLowerCase()"
-            >
-              <div class="period-header">
-                <button
-                  class="period-toggle"
-                  :aria-expanded="expanded.includes(group.period)"
-                  @click="toggleGroup(group.period)"
+        <p
+          v-if="settingsError || error || intakeError || saveError"
+          role="alert"
+        >
+          {{ settingsError || error || intakeError || saveError }}
+        </p>
+        <p v-if="loading || intakeLoading">Loading schedule...</p>
+        <p v-if="ready && !timeline.length" class="empty-schedule">
+          No medicines scheduled yet. Go to Medicines to add one.
+        </p>
+
+        <div class="period-list">
+          <article
+            v-for="group in timeline"
+            :key="group.period"
+            class="period-card"
+            :class="group.period.toLowerCase()"
+          >
+            <div class="period-header">
+              <button
+                class="period-toggle"
+                :aria-expanded="expanded.includes(group.period)"
+                @click="toggleGroup(group.period)"
+              >
+                <svg
+                  width="26"
+                  height="26"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
                 >
+                  <template v-if="group.period === 'Morning'">
+                    <path
+                      d="M12 2v2m-7 1 1.5 1.5M2 12h2m15-7-1.5 1.5M12 6a6 6 0 0 1 6 6M6 12a6 6 0 0 1 6-6"
+                    />
+                    <path
+                      d="M7 21a4 4 0 1 1 1-7.9A6 6 0 0 1 19 14a3.5 3.5 0 0 1 0 7Z"
+                    />
+                  </template>
+                  <template v-else-if="group.period === 'Afternoon'">
+                    <circle cx="12" cy="12" r="4" />
+                    <path
+                      d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"
+                    />
+                  </template>
+                  <template v-else>
+                    <path
+                      d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z M18 2v6m-3-3h6"
+                    />
+                  </template>
+                </svg>
+                <span>{{ group.period }}</span
+                ><svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  :class="{ rotated: expanded.includes(group.period) }"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+            </div>
+            <div v-if="expanded.includes(group.period)" class="period-doses">
+              <div
+                v-for="slot in timeSlots(group.doses)"
+                :key="slot.time"
+                class="period-dose"
+              >
+                <p class="dose-time">{{ formatTime(slot.time) }}</p>
+                <div v-for="med in slot.doses" :key="med.key" class="dose-row">
                   <svg
-                    width="26"
-                    height="26"
+                    class="dose-pill"
+                    width="28"
+                    height="28"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
                     stroke-width="1.8"
                     stroke-linecap="round"
-                    stroke-linejoin="round"
                   >
-                    <template v-if="group.period === 'Morning'">
-                      <path
-                        d="M12 2v2m-7 1 1.5 1.5M2 12h2m15-7-1.5 1.5M12 6a6 6 0 0 1 6 6M6 12a6 6 0 0 1 6-6"
-                      />
-                      <path
-                        d="M7 21a4 4 0 1 1 1-7.9A6 6 0 0 1 19 14a3.5 3.5 0 0 1 0 7Z"
-                      />
-                    </template>
-                    <template v-else-if="group.period === 'Afternoon'">
-                      <circle cx="12" cy="12" r="4" />
-                      <path
-                        d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"
-                      />
-                    </template>
-                    <template v-else>
-                      <path
-                        d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z M18 2v6m-3-3h6"
-                      />
-                    </template>
+                    <path
+                      d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z M8.5 8.5l7 7"
+                    />
                   </svg>
-                  <span>{{ group.period }}</span
-                  ><svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    :class="{ rotated: expanded.includes(group.period) }"
-                  >
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
-                </button>
-                <button
-                  class="check-target"
-                  role="checkbox"
-                  :aria-checked="
-                    groupState(group) === 'mixed'
-                      ? 'mixed'
-                      : groupState(group) === 'checked'
-                  "
-                  :aria-label="'Record due doses for ' + group.period"
-                  :disabled="
-                    groupState(group) === 'checked' ||
-                    !group.doses.some((m) => !m.taken && isDue(m.time))
-                  "
-                  @click="toggleAll(group)"
-                >
-                  <span class="dose-check" :class="groupState(group)"
-                    ><svg
-                      v-if="groupState(group) !== 'empty'"
-                      width="18"
-                      height="18"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="3"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    >
-                      <path
-                        :d="
-                          groupState(group) === 'checked'
-                            ? 'm5 12 4 4L19 6'
-                            : 'M6 12h12'
-                        "
-                      /></svg
-                  ></span>
-                </button>
-              </div>
-              <div v-if="expanded.includes(group.period)" class="period-doses">
-                <div
-                  v-for="slot in timeSlots(group.doses)"
-                  :key="slot.time"
-                  class="period-dose"
-                >
-                  <p class="dose-time">{{ formatTime(slot.time) }}</p>
-                  <div v-for="med in slot.doses" :key="med.key" class="dose-row">
-                    <svg
-                      class="dose-pill"
-                      width="28"
-                      height="28"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.8"
-                      stroke-linecap="round"
-                    >
-                      <path
-                        d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z M8.5 8.5l7 7"
-                      />
-                    </svg>
-                    <div class="med-details">
+                  <div class="med-details">
+                    <div class="med-title">
                       <h3>{{ med.name }}</h3>
-                      <p v-if="med.purpose">{{ med.purpose }}</p>
-                      <p>{{ med.dosage }}</p>
+                      <span
+                        class="status-pill"
+                        :class="
+                          doseStatus(med).toLowerCase().replaceAll(' ', '-')
+                        "
+                        >{{ doseStatus(med) }}</span
+                      >
                     </div>
-                    <button
-                      class="check-target"
-                      role="checkbox"
-                      :aria-checked="med.taken"
-                      :aria-label="
-                        med.name +
-                        ' at ' +
-                        formatTime(med.time) +
-                        ': ' +
-                        doseStatus(med)
-                      "
-                      :disabled="!med.taken && !isDue(med.time)"
-                      @click="toggleDose(med)"
-                    >
-                      <span class="dose-check" :class="{ checked: med.taken }"
-                        ><svg
-                          v-if="med.taken"
-                          width="18"
-                          height="18"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="3"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        >
-                          <path d="m5 12 4 4L19 6" /></svg
-                      ></span>
-                    </button>
+                    <p>{{ med.dosage }}</p>
                   </div>
+                  <button
+                    class="check-target"
+                    role="checkbox"
+                    :aria-checked="med.taken"
+                    :aria-label="
+                      med.name +
+                      ' at ' +
+                      formatTime(med.time) +
+                      ': ' +
+                      doseStatus(med)
+                    "
+                    :disabled="
+                      saving || !ready || (!med.status && !canOpen(med.time))
+                    "
+                    @click="toggleDose(med)"
+                  >
+                    <span
+                      class="dose-check"
+                      :class="{
+                        checked: med.taken,
+                        missed: med.status === 'missed',
+                      }"
+                      ><svg
+                        v-if="med.taken || med.status === 'missed'"
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="3"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      >
+                        <path
+                          :d="
+                            med.status === 'missed'
+                              ? 'M6 6L18 18M18 6L6 18'
+                              : 'm5 12 4 4L19 6'
+                          "
+                        /></svg
+                    ></span>
+                  </button>
                 </div>
               </div>
-            </article>
-          </div>
-        </section>
+            </div>
+          </article>
+        </div>
+      </section>
     </main>
 
     <div
@@ -585,18 +728,102 @@ function markTaken(key) {
       aria-label="Medication reminder"
     >
       <div class="reminder-dialog">
+        <button
+          class="dialog-close"
+          aria-label="Close reminder"
+          @click="closePopup"
+        >
+          ×
+        </button>
         <h2>It's medication time!</h2>
         <p>{{ formatTime(duePopup) }} — check your prescribed schedule.</p>
-        <button
-          @click="
-            duePopup = null;
-          "
-        >
-          View schedule
-        </button>
+        <button @click="closePopup()">View schedule</button>
       </div>
     </div>
 
+    <Transition name="sheet">
+      <div
+        v-if="intakeModal"
+        class="reminder-overlay intake-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Record medication intake"
+        @click.self="!saving && (intakeModal = null)"
+      >
+        <div class="reminder-dialog intake-dialog">
+          <div class="sheet-handle"></div>
+          <button
+            class="dialog-close"
+            :disabled="saving"
+            aria-label="Close"
+            @click="intakeModal = null"
+          >
+            ×
+          </button>
+          <h2>Record Medication Intake</h2>
+          <p>
+            {{ intakeModal.med.name }} · {{ intakeModal.med.dosage }} ·
+            {{ formatTime(intakeModal.med.time) }}
+          </p>
+          <p v-if="saveError" role="alert">{{ saveError }}</p>
+          <p v-if="!isDue(intakeModal.med.time)">
+            This dose is not due yet. Follow your prescribed schedule.
+          </p>
+          <label
+            v-for="option in [
+              {
+                value: 'taken',
+                title: 'Taken',
+                desc: 'I took this dose at the scheduled time.',
+              },
+              {
+                value: 'taken_late',
+                title: 'Taken Late',
+                desc: 'I took this dose after the scheduled time.',
+              },
+              {
+                value: 'missed',
+                title: 'Missed',
+                desc: 'I did not take this scheduled dose.',
+              },
+            ]"
+            :key="option.value"
+            class="intake-option"
+          >
+            <input
+              type="radio"
+              name="intake-status"
+              v-model="selectedStatus"
+              :value="option.value"
+              :disabled="saving || !isDue(intakeModal.med.time)"
+            />
+            <span
+              ><strong>{{ option.title }}</strong
+              ><small>{{ option.desc }}</small></span
+            >
+          </label>
+          <div class="intake-actions">
+            <button
+              class="save-intake"
+              :disabled="
+                saving || !selectedStatus || !isDue(intakeModal.med.time)
+              "
+              @click="submitIntake(selectedStatus)"
+            >
+              {{ saving ? "Saving…" : "Save Record" }}
+            </button>
+            <button
+              class="undo-intake"
+              v-if="intakeModal.med.status"
+              :disabled="saving"
+              @click="submitIntake('undo')"
+            >
+              Undo Record
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -912,7 +1139,7 @@ button:focus-visible {
   font-size: 22px;
 }
 .reminder-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 100;
   background: #0006;
@@ -1054,5 +1281,173 @@ button:focus-visible {
 }
 .check-target:disabled .dose-check:not(.checked) {
   opacity: 0.45;
+}
+.record-link {
+  background: transparent;
+  border: 0;
+  color: var(--primary-dark);
+  padding: 8px 0;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.close-reminder {
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  color: white;
+  font-size: 26px;
+  cursor: pointer;
+  min-width: 44px;
+  min-height: 44px;
+}
+.reminder-dialog {
+  position: relative;
+}
+.reminder-dialog .dialog-close {
+  position: absolute;
+  right: 8px;
+  top: 4px;
+  background: transparent;
+  color: #513c70;
+  font-size: 24px;
+  padding: 4px 10px;
+}
+.reminder-dialog h2 {
+  padding-right: 24px;
+}
+.intake-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 85%;
+  overflow: auto;
+}
+.intake-dialog small {
+  color: var(--muted);
+}
+.reminder-inner .meal-note {
+  margin-top: 10px;
+  color: #684398;
+  font-weight: 600;
+}
+.med-details .overdue {
+  color: #a34422;
+  font-weight: 600;
+}
+
+.med-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.status-pill {
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.status-pill.pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+.status-pill.taken {
+  background: #dcfce7;
+  color: #166534;
+}
+.status-pill.taken-late {
+  background: #ffedd5;
+  color: #c2410c;
+}
+.status-pill.overdue {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.status-pill.missed {
+  background: #f3e8ff;
+  color: #7e22ce;
+}
+.dose-check.missed {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: white;
+}
+.intake-overlay {
+  align-items: end;
+  padding: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.intake-dialog {
+  width: min(100%, 480px);
+  border-radius: 24px 24px 0 0;
+  padding: 20px 20px max(24px, env(safe-area-inset-bottom));
+  gap: 12px;
+}
+.sheet-handle {
+  width: 40px;
+  height: 4px;
+  background: #d5cddd;
+  border-radius: 8px;
+  margin: 0 auto 8px;
+}
+.intake-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #e8ddf8;
+  padding: 14px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.intake-option input {
+  accent-color: #8053b6;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.intake-option small {
+  display: block;
+  margin-top: 4px;
+}
+.intake-actions {
+  display: flex;
+  gap: 10px;
+}
+.intake-actions button {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+.intake-actions .save-intake {
+  background: #8053b6;
+  color: white;
+  border: 1px solid #8053b6;
+}
+.intake-actions .undo-intake {
+  background: white;
+  color: #b91c1c;
+  border: 1px solid #b91c1c;
+}
+.intake-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sheet-enter-active,
+.sheet-leave-active {
+  transition: opacity 0.25s ease;
+}
+.sheet-enter-active .intake-dialog,
+.sheet-leave-active .intake-dialog {
+  transition: transform 0.25s ease;
+}
+.sheet-enter-from,
+.sheet-leave-to {
+  opacity: 0;
+}
+.sheet-enter-from .intake-dialog,
+.sheet-leave-to .intake-dialog {
+  transform: translateY(100%);
 }
 </style>

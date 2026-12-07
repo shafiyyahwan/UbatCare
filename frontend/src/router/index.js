@@ -5,6 +5,10 @@ import { auth, db } from "../firebase";
 import Login from "../views/auth/Login.vue";
 import Register from "../views/auth/Register.vue";
 import CaregiverDashboard from "../views/caregiver/Dashboard.vue";
+import CaregiverMedicines from "../views/caregiver/Medicines.vue";
+import CaregiverMedicineDetails from "../views/caregiver/MedicineDetails.vue";
+import CaregiverReports from "../views/caregiver/Reports.vue";
+import CaregiverProfile from "../views/caregiver/Profile.vue";
 import ElderlyDashboard from "../views/elderly/Dashboard.vue";
 import Medicine from "../views/elderly/Medicine.vue";
 import MedicineDetails from "../views/elderly/MedicineDetails.vue";
@@ -13,6 +17,9 @@ import ScanMedicine from "../views/elderly/ScanMedicine.vue";
 import History from "../views/elderly/History.vue";
 import Profile from "../views/elderly/Profile.vue";
 import ElderlyLayout from "../layouts/ElderlyLayout.vue";
+import CaregiverLayout from "../layouts/CaregiverLayout.vue";
+import CaregiverManualMedicine from "../views/caregiver/ManualMedicine.vue";
+import CaregiverScanMedicine from "../views/caregiver/ScanMedicine.vue";
 
 const routes = [
   {
@@ -32,10 +39,57 @@ const routes = [
     meta: { guestOnly: true },
   },
   {
-    path: "/caregiver/dashboard",
-    name: "CaregiverDashboard",
-    component: CaregiverDashboard,
+    path: "/caregiver",
+    component: CaregiverLayout,
     meta: { requiresRole: "caregiver" },
+    redirect: "/caregiver/dashboard",
+    children: [
+      {
+        path: "dashboard",
+        name: "CaregiverDashboard",
+        component: CaregiverDashboard,
+      },
+      {
+        path: "medicines",
+        name: "CaregiverMedicines",
+        component: CaregiverMedicines,
+      },
+      {
+        path: "medicines/:id",
+        name: "CaregiverMedicineDetails",
+        component: CaregiverMedicineDetails,
+      },
+      {
+        path: "manual-medicine",
+        name: "CaregiverManualMedicine",
+        component: ManualMedicine,
+      },
+      {
+        path: "scan-medicine",
+        name: "CaregiverScanMedicine",
+        component: ScanMedicine,
+      },
+      {
+        path: "reports",
+        name: "CaregiverReports",
+        component: CaregiverReports,
+      },
+      {
+        path: "profile",
+        name: "CaregiverProfile",
+        component: CaregiverProfile,
+      },
+      {
+        path: "manual-medicine",
+        name: "CaregiverManualMedicine",
+        component: CaregiverManualMedicine,
+      },
+      {
+        path: "scan-medicine",
+        name: "CaregiverScanMedicine",
+        component: CaregiverScanMedicine,
+      },
+    ],
   },
   {
     path: "/elderly",

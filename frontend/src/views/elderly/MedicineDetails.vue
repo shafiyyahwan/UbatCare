@@ -6,7 +6,7 @@ import { useMedication } from "../../composables/useMedication";
 const route = useRoute();
 const router = useRouter();
 
-const { meds, removeMedicine } = useMedication();
+const { meds, removeMedicine, loading, error } = useMedication();
 
 /* ---------- Medicine lookup ---------- */
 
@@ -37,23 +37,29 @@ const quantityPerDose = computed(() => med.value?.quantity || "");
 /* ---------- Remove flow ---------- */
 
 const showConfirm = ref(false);
+const removing = ref(false);
 
 function askRemove() {
   showConfirm.value = true;
 }
 
-function confirmRemove() {
-  if (!med.value) return;
-
-  removeMedicine(med.value.id);
-  showConfirm.value = false;
-
-  // Return to the medicine list after successful deletion.
-  router.push({ name: "Medicine" });
+async function confirmRemove() {
+  if (!med.value || removing.value) return;
+  removing.value = true;
+  try {
+    await removeMedicine(med.value.id);
+    showConfirm.value = false;
+    await router.push({ name: "Medicine" });
+  } catch (err) {
+    console.error(err);
+    alert("Failed to remove medicine. Please try again.");
+  } finally {
+    removing.value = false;
+  }
 }
 
 function cancelRemove() {
-  showConfirm.value = false;
+  if (!removing.value) showConfirm.value = false;
 }
 
 /* ---------- Navigation ---------- */
@@ -92,7 +98,14 @@ function editMedicine() {
       <h1>Medicine Details</h1>
     </header>
 
-    <main v-if="missing" class="details-body">
+    <main v-if="loading" class="details-body">
+      <p role="status">Loading medicine...</p>
+    </main>
+    <main v-else-if="error" class="details-body">
+      <p role="alert">Failed to load medicine.</p>
+      <button class="btn-primary" type="button" @click="goBack">Back to My Medicines</button>
+    </main>
+    <main v-else-if="missing" class="details-body">
       <div class="section-card not-found">
         <h2>Medicine not found</h2>
         <p>
@@ -187,8 +200,8 @@ function editMedicine() {
 
           <div class="info-row">
             <dt>Manufacturer</dt>
-            <dd :class="{ na: !med.more?.medicine_source && !med.ocr?.manufacturer }">
-              {{ med.more?.medicine_source || med.ocr?.manufacturer || "Not provided" }}
+            <dd :class="{ na: !med.manual?.manufacturer && !med.ocr?.manufacturer }">
+              {{ med.manual?.manufacturer || med.ocr?.manufacturer || "Not provided" }}
             </dd>
           </div>
 
@@ -208,8 +221,8 @@ function editMedicine() {
 
           <div class="info-row">
             <dt>Additional notes</dt>
-            <dd :class="{ na: !med.more?.additional_notes }">
-              {{ med.more?.additional_notes || "Not provided" }}
+            <dd :class="{ na: !med.additional_instructions && !med.more?.additional_notes }">
+              {{ med.additional_instructions || med.more?.additional_notes || "Not provided" }}
             </dd>
           </div>
         </dl>
@@ -236,11 +249,11 @@ function editMedicine() {
           This cannot be undone.
         </p>
 
-        <button class="popup-delete" type="button" @click="confirmRemove">
-          Remove
+        <button class="popup-delete" type="button" @click="confirmRemove" :disabled="removing">
+          {{ removing ? "Removing..." : "Remove" }}
         </button>
 
-        <button class="popup-cancel" type="button" @click="cancelRemove">
+        <button class="popup-cancel" type="button" @click="cancelRemove" :disabled="removing">
           Cancel
         </button>
       </div>
@@ -454,6 +467,11 @@ function editMedicine() {
 .popup-cancel {
   background: var(--lavender);
   color: var(--primary-dark);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 button:focus-visible {

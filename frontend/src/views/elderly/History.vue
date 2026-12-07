@@ -1,9 +1,29 @@
-
 <script setup>
 import { computed, ref } from "vue";
+import { useMedication } from "../../composables/useMedication";
 
 /* Medication records — connect to Firebase when ready. */
-const doseRecords = [];
+const { doseLogs, intakeLoading, intakeError } = useMedication();
+const doseRecords = computed(() =>
+  doseLogs.value
+    .filter(
+      (r) =>
+        ["taken", "taken_late", "missed"].includes(r.status) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(r.date) &&
+        /^([01]\d|2[0-3]):[0-5]\d$/.test(r.scheduledTime),
+    )
+    .map((r) => ({
+      ...r,
+      med: r.medicationName || "Medication",
+      time: r.scheduledTime,
+    })),
+);
+const isTaken = (r) => r.status === "taken" || r.status === "taken_late";
+const labels = { taken: "Taken", taken_late: "Taken Late", missed: "Missed" };
+function recordedTime(r) {
+  const d = r.updatedAt?.toDate?.();
+  return d ? d.toLocaleString("en-GB") : "Not available";
+}
 
 /* Timezone-safe local date formatter: always builds YYYY-MM-DD from
    local-time components, never from UTC (toISOString) values. */
@@ -53,9 +73,7 @@ const pickerYear = ref(Number(TODAY.slice(0, 4)));
 const pickerMonth = ref(Number(TODAY.slice(5, 7)));
 const currentYear = Number(TODAY.slice(0, 4));
 
-const pickerAnchorYear = computed(() =>
-  Number(periodAnchor.value.slice(0, 4)),
-);
+const pickerAnchorYear = computed(() => Number(periodAnchor.value.slice(0, 4)));
 const pickerAnchorMonth = computed(() =>
   Number(periodAnchor.value.slice(5, 7)),
 );
@@ -99,8 +117,7 @@ function isDateInFuture(date) {
 
 function isDateSelected(date) {
   return (
-    periodType.value === "daily" &&
-    isSameCalendarDate(date, periodAnchor.value)
+    periodType.value === "daily" && isSameCalendarDate(date, periodAnchor.value)
   );
 }
 
@@ -205,7 +222,10 @@ const periodLabel = computed(() => {
   }
   if (periodType.value === "weekly") {
     const sameMonth = start.slice(0, 7) === end.slice(0, 7);
-    const from = fmt(start, { day: "numeric", month: sameMonth ? undefined : "short" });
+    const from = fmt(start, {
+      day: "numeric",
+      month: sameMonth ? undefined : "short",
+    });
     const to = fmt(end, { day: "numeric", month: "short" });
     return `${from} – ${to}`;
   }
@@ -258,7 +278,7 @@ const historyFilter = ref("all"); // 'all' | 'taken' | 'missed'
 
 const medicationOptions = computed(() => [
   { value: "all", label: "All Medications" },
-  ...[...new Set(doseRecords.map((r) => r.med))].map((med) => ({
+  ...[...new Set(doseRecords.value.map((r) => r.med))].map((med) => ({
     value: med,
     label: med,
   })),
@@ -268,7 +288,7 @@ const medicationOptions = computed(() => [
 const overviewRecords = computed(() => {
   const { start, end } = overviewRange.value;
 
-  return doseRecords.filter(
+  return doseRecords.value.filter(
     (r) =>
       r.date >= start &&
       r.date <= end &&
@@ -280,7 +300,7 @@ const overviewRecords = computed(() => {
 const intakeRecords = computed(() => {
   const { start, end } = overviewRange.value;
 
-  return doseRecords.filter(
+  return doseRecords.value.filter(
     (r) =>
       r.date >= start &&
       r.date <= end &&
@@ -296,7 +316,10 @@ const scoredRecords = computed(() =>
 /* ---------- Summary statistics ---------- */
 
 const takenCount = computed(
-  () => scoredRecords.value.filter((r) => r.status === "taken").length,
+  () => scoredRecords.value.filter((r) => isTaken(r)).length,
+);
+const lateCount = computed(
+  () => scoredRecords.value.filter((r) => r.status === "taken_late").length,
 );
 const missedCount = computed(
   () => scoredRecords.value.filter((r) => r.status === "missed").length,
@@ -334,7 +357,12 @@ const barChart = computed(() => {
     // Single day: group by scheduled medication time.
     for (const record of scoredRecords.value) {
       if (!groups.has(record.time)) {
-        groups.set(record.time, { key: record.time, taken: 0, missed: 0 });
+        groups.set(record.time, {
+          key: record.time,
+          taken: 0,
+          taken_late: 0,
+          missed: 0,
+        });
       }
       groups.get(record.time)[record.status]++;
     }
@@ -342,7 +370,12 @@ const barChart = computed(() => {
     // Calendar week: one group per day, Monday to Sunday.
     for (const record of scoredRecords.value) {
       if (!groups.has(record.date)) {
-        groups.set(record.date, { key: record.date, taken: 0, missed: 0 });
+        groups.set(record.date, {
+          key: record.date,
+          taken: 0,
+          taken_late: 0,
+          missed: 0,
+        });
       }
       groups.get(record.date)[record.status]++;
     }
@@ -351,7 +384,7 @@ const barChart = computed(() => {
     for (const record of scoredRecords.value) {
       const key = weekStart(record.date);
       if (!groups.has(key)) {
-        groups.set(key, { key, taken: 0, missed: 0 });
+        groups.set(key, { key, taken: 0, taken_late: 0, missed: 0 });
       }
       groups.get(key)[record.status]++;
     }
@@ -360,7 +393,7 @@ const barChart = computed(() => {
     for (const record of scoredRecords.value) {
       const key = record.date.slice(0, 7);
       if (!groups.has(key)) {
-        groups.set(key, { key, taken: 0, missed: 0 });
+        groups.set(key, { key, taken: 0, taken_late: 0, missed: 0 });
       }
       groups.get(key)[record.status]++;
     }
@@ -379,7 +412,9 @@ const barChart = computed(() => {
     const last = new Date(end + "T00:00:00");
     while (cursor <= last) {
       const key = iso(cursor);
-      entries.push(groups.get(key) || { key, taken: 0, missed: 0 });
+      entries.push(
+        groups.get(key) || { key, taken: 0, taken_late: 0, missed: 0 },
+      );
       cursor.setDate(cursor.getDate() + 1);
     }
   } else if (granularity === "week") {
@@ -387,19 +422,26 @@ const barChart = computed(() => {
     const last = new Date(end + "T00:00:00");
     while (cursor <= last) {
       const key = iso(cursor);
-      entries.push(groups.get(key) || { key, taken: 0, missed: 0 });
+      entries.push(
+        groups.get(key) || { key, taken: 0, taken_late: 0, missed: 0 },
+      );
       cursor.setDate(cursor.getDate() + 7);
     }
   } else {
     const year = Number(start.slice(0, 4));
     for (let month = 1; month <= 12; month++) {
       const key = `${year}-${String(month).padStart(2, "0")}`;
-      entries.push(groups.get(key) || { key, taken: 0, missed: 0 });
+      entries.push(
+        groups.get(key) || { key, taken: 0, taken_late: 0, missed: 0 },
+      );
     }
   }
 
   // Y-axis: whole-number steps scaled to the largest group total.
-  const peak = Math.max(1, ...entries.map((g) => Math.max(g.taken, g.missed)));
+  const peak = Math.max(
+    1,
+    ...entries.map((g) => Math.max(g.taken + g.taken_late, g.missed)),
+  );
   const yStep = Math.max(1, Math.ceil(peak / 4));
   const yMax = yStep * Math.ceil(peak / yStep);
 
@@ -407,7 +449,11 @@ const barChart = computed(() => {
     entries: entries.map((group) => ({
       ...group,
       label: barLabel(group.key),
-      takenHeight: Math.round((group.taken / yMax) * 100),
+      takenHeight: ((group.taken + group.taken_late) / yMax) * 100,
+      lateShare:
+        group.taken + group.taken_late
+          ? (group.taken_late / (group.taken + group.taken_late)) * 100
+          : 0,
       missedHeight: Math.round((group.missed / yMax) * 100),
     })),
     yMax,
@@ -440,7 +486,7 @@ const chartAriaLabel = computed(() => {
     week: "by week",
     month: "by month",
   }[barGranularity.value];
-  return `Taken versus missed doses ${granularityText} for ${periodLabel.value}`;
+  return `Taken, taken late and missed doses ${granularityText} for ${periodLabel.value}`;
 });
 
 function barLabel(key) {
@@ -484,11 +530,7 @@ const groupedHistory = computed(() => {
   let records = intakeRecords.value;
 
   if (historyFilter.value !== "all") {
-    records = records.filter((r) =>
-      historyFilter.value === "taken"
-        ? r.status === "taken"
-        : r.status === "missed",
-    );
+    records = records.filter((r) => r.status === historyFilter.value);
   }
 
   const groups = new Map();
@@ -526,13 +568,15 @@ function formatTime(time) {
 <template>
   <section class="tab-page">
     <h1>Medication History</h1>
-    <p class="page-description">
-      Review how well your medication schedule is followed.
-    </p>
+    <p class="page-description">Review your recorded medication intake.</p>
 
     <!-- Overview period filter -->
     <div class="filter-bar">
-      <div class="period-type-tabs" role="tablist" aria-label="Select period type">
+      <div
+        class="period-type-tabs"
+        role="tablist"
+        aria-label="Select period type"
+      >
         <button
           v-for="option in periodTypeOptions"
           :key="option.value"
@@ -741,7 +785,9 @@ function formatTime(time) {
                 class="picker-year-arrow"
                 aria-label="Next month"
                 :disabled="
-                  isMonthInFuture(pickerYear, pickerMonth + 1) || (pickerYear === currentYear && pickerMonth >= Number(TODAY.slice(5, 7)))
+                  isMonthInFuture(pickerYear, pickerMonth + 1) ||
+                  (pickerYear === currentYear &&
+                    pickerMonth >= Number(TODAY.slice(5, 7)))
                 "
                 @click="shiftPickerMonth(1)"
               >
@@ -896,8 +942,8 @@ function formatTime(time) {
           role="img"
           :aria-label="
             totalCount
-              ? `Adherence ${adherencePercent} percent`
-              : 'No adherence data'
+              ? `Recorded doses taken ${adherencePercent} percent`
+              : 'No recorded doses'
           "
         >
           <circle
@@ -926,13 +972,13 @@ function formatTime(time) {
             {{ totalCount ? adherencePercent + "%" : "—" }}
           </text>
           <text x="60" y="76" text-anchor="middle" class="donut-label">
-            adherence
+            recorded taken
           </text>
         </svg>
       </div>
       <p v-if="totalCount" class="adherence-note">
         You took <strong>{{ takenCount }}</strong> of
-        <strong>{{ totalCount }}</strong> scheduled
+        <strong>{{ totalCount }}</strong> recorded
         {{ totalCount === 1 ? "dose" : "doses" }}.
       </p>
     </div>
@@ -940,8 +986,12 @@ function formatTime(time) {
     <!-- Summary cards -->
     <div class="summary-row">
       <div class="summary-card taken">
-        <span class="summary-number">{{ takenCount }}</span>
+        <span class="summary-number">{{ takenCount - lateCount }}</span>
         <span class="summary-label">Taken</span>
+      </div>
+      <div class="summary-card late">
+        <span class="summary-number">{{ lateCount }}</span
+        ><span class="summary-label">Taken Late</span>
       </div>
       <div class="summary-card missed">
         <span class="summary-number">{{ missedCount }}</span>
@@ -949,7 +999,7 @@ function formatTime(time) {
       </div>
       <div class="summary-card total">
         <span class="summary-number">{{ totalCount }}</span>
-        <span class="summary-label">Total Doses</span>
+        <span class="summary-label">Recorded Doses</span>
       </div>
     </div>
 
@@ -968,47 +1018,67 @@ function formatTime(time) {
 
       <div class="chart-body">
         <!-- Y-axis ticks -->
-        <div
-          class="y-axis"
-          :aria-hidden="true"
-        >
-          <span
-            v-for="tick in yTicks"
-            :key="tick"
-            class="y-tick"
-          >
+        <div class="y-axis" :aria-hidden="true">
+          <span v-for="tick in yTicks" :key="tick" class="y-tick">
             {{ tick }}
           </span>
         </div>
 
-        <div
-          class="bar-chart"
-          role="img"
-          :aria-label="chartAriaLabel"
-        >
+        <div class="chart-scroll" tabindex="0" aria-label="Scrollable chart">
           <div
-            v-for="(group, index) in barChart.entries"
-            :key="group.key"
-            class="bar-group"
+            :style="{
+              minWidth: Math.max(0, barChart.entries.length * 52) + 'px',
+            }"
+            class="bar-chart"
+            role="img"
+            :aria-label="chartAriaLabel"
           >
-            <div class="bar-pair">
-              <div class="bar-col">
-                <div class="bar taken-bar" :style="{ height: group.takenHeight + '%' }">
-                  <span v-if="group.taken" class="bar-value">{{ group.taken }}</span>
-                </div>
-              </div>
-              <div class="bar-col">
-                <div class="bar missed-bar" :style="{ height: group.missedHeight + '%' }">
-                  <span v-if="group.missed" class="bar-value">{{ group.missed }}</span>
-                </div>
-              </div>
-            </div>
-            <p
-              class="bar-label"
-              :class="{ hidden: index % labelEvery !== 0 }"
+            <div
+              v-for="(group, index) in barChart.entries"
+              :key="group.key"
+              class="bar-group"
             >
-              {{ group.label }}
-            </p>
+              <div class="bar-pair">
+                <div class="bar-col">
+                  <div
+                    class="bar stacked-bar"
+                    :style="{ height: group.takenHeight + '%' }"
+                    :title="`Taken: ${group.taken}, Taken Late: ${group.taken_late}`"
+                  >
+                    <div
+                      v-if="group.taken_late > 0"
+                      class="late-segment"
+                      :class="{ 'single-segment': !group.taken }"
+                      :style="{ height: group.lateShare + '%' }"
+                    ></div>
+                    <div
+                      v-if="group.taken > 0"
+                      class="taken-segment"
+                      :class="{ 'single-segment': !group.taken_late }"
+                      :style="{ height: 100 - group.lateShare + '%' }"
+                    ></div>
+                    <span
+                      v-if="group.taken + group.taken_late"
+                      class="bar-value"
+                      >{{ group.taken + group.taken_late }}</span
+                    >
+                  </div>
+                </div>
+                <div class="bar-col">
+                  <div
+                    class="bar missed-bar"
+                    :style="{ height: group.missedHeight + '%' }"
+                  >
+                    <span v-if="group.missed" class="bar-value">{{
+                      group.missed
+                    }}</span>
+                  </div>
+                </div>
+              </div>
+              <p class="bar-label">
+                {{ group.label }}
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -1016,6 +1086,10 @@ function formatTime(time) {
       <div class="chart-legend">
         <span class="legend-item">
           <span class="legend-dot taken-dot" aria-hidden="true"></span> Taken
+        </span>
+        <span class="legend-item">
+          <span class="legend-dot late-dot" aria-hidden="true"></span> Taken
+          Late
         </span>
         <span class="legend-item">
           <span class="legend-dot missed-dot" aria-hidden="true"></span> Missed
@@ -1029,7 +1103,7 @@ function formatTime(time) {
         <h2>Intake History</h2>
         <div class="history-tabs" role="tablist" aria-label="Filter history">
           <button
-            v-for="option in ['all', 'taken', 'missed']"
+            v-for="option in ['all', 'taken', 'taken_late', 'missed']"
             :key="option"
             type="button"
             role="tab"
@@ -1038,24 +1112,22 @@ function formatTime(time) {
             :aria-selected="historyFilter === option"
             @click="historyFilter = option"
           >
-            {{ option.charAt(0).toUpperCase() + option.slice(1) }}
+            {{ labels[option] || "All" }}
           </button>
         </div>
       </div>
 
-      <p class="history-scope-note">
-        Showing records for {{ periodLabel }}.
-      </p>
+      <p class="history-scope-note">Showing records for {{ periodLabel }}.</p>
 
-      <p v-if="!groupedHistory.length" class="empty-note">
+      <p v-if="intakeLoading" class="empty-note">Loading records…</p>
+      <p v-else-if="intakeError" class="empty-note" role="alert">
+        {{ intakeError }}
+      </p>
+      <p v-else-if="!groupedHistory.length" class="empty-note">
         No medication records yet.
       </p>
 
-      <div
-        v-for="group in groupedHistory"
-        :key="group.date"
-        class="date-group"
-      >
+      <div v-for="group in groupedHistory" :key="group.date" class="date-group">
         <h3 class="date-heading">{{ group.heading }}</h3>
 
         <article
@@ -1065,45 +1137,32 @@ function formatTime(time) {
         >
           <div class="history-icon" :class="dose.status" aria-hidden="true">
             <svg
-              v-if="dose.status === 'taken'"
-              width="20"
-              height="20"
+              width="23"
+              height="23"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              stroke-width="2.5"
+              stroke-width="2"
               stroke-linecap="round"
               stroke-linejoin="round"
             >
-              <path d="m5 12 4 4L19 6" />
-            </svg>
-            <svg
-              v-else
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M6 6l12 12M18 6 6 18" />
+              <g transform="rotate(45 12 12)">
+                <rect x="7" y="2" width="10" height="20" rx="5" />
+                <path d="M7 12h10" />
+              </g>
             </svg>
           </div>
 
           <div class="history-details">
-            <h4>{{ dose.med }}</h4>
+            <div class="history-name">
+              <h4>{{ dose.med }}</h4>
+              <span class="status-badge" :class="'badge-' + dose.status">{{
+                labels[dose.status]
+              }}</span>
+            </div>
             <p>{{ dose.dosage }}</p>
             <p>Scheduled: {{ formatTime(dose.time) }}</p>
           </div>
-
-          <span
-            class="status-badge"
-            :class="dose.status === 'taken' ? 'badge-taken' : 'badge-missed'"
-          >
-            {{ dose.status === "taken" ? "Taken" : "Missed" }}
-          </span>
         </article>
       </div>
     </div>
@@ -1119,7 +1178,6 @@ function formatTime(time) {
   min-width: 0;
   padding: 16px;
 }
-
 
 .tab-page h1 {
   margin: 0 0 10px;
@@ -1759,13 +1817,18 @@ function formatTime(time) {
 }
 
 .history-icon {
-  width: 40px;
-  height: 40px;
+  width: 50px;
+  height: 50px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 12px;
+  border-radius: 10px;
+}
+
+.history-icon svg {
+  width: 20px;
+  height: 20px;
 }
 
 .history-icon.taken {
@@ -1845,5 +1908,106 @@ select:focus-visible {
   * {
     transition: none !important;
   }
+}
+
+.history-icon.taken_late,
+.badge-taken_late {
+  background: #ffedd5;
+  color: #c2410c;
+}
+.status-badge {
+  border-radius: 999px;
+}
+.donut-label {
+  font-size: 8px;
+}
+.summary-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.summary-card.late {
+  background: #ffedd5;
+  border-color: #fed7aa;
+}
+.summary-card.late .summary-number {
+  color: #c2410c;
+}
+.history-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.history-name h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.badge-missed {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+.chart-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-top: 18px;
+}
+.y-axis {
+  margin-top: 18px;
+  box-sizing: border-box;
+}
+.bar-chart {
+  width: 100%;
+}
+.bar {
+  min-height: 0;
+}
+.history-tabs {
+  flex-wrap: wrap;
+}
+.history-tab {
+  white-space: nowrap;
+  padding: 8px 4px;
+}
+
+.history-tabs,
+.period-type-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 4px;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+.history-tab,
+.period-type-tab {
+  flex: 1 0 auto;
+  border-radius: 999px;
+  white-space: nowrap;
+  padding: 8px 14px;
+}
+.stacked-bar {
+  display: flex;
+  flex-direction: column;
+}
+.late-segment {
+  background: #e9ad61;
+  border-radius: 6px 6px 0 0;
+}
+.taken-segment {
+  background: var(--primary);
+  border-radius: 0 0 2px 2px;
+}
+.stacked-bar > .single-segment {
+  border-radius: 6px 6px 2px 2px;
+}
+.stacked-bar > div {
+  flex-shrink: 0;
+}
+.late-dot {
+  background: #e9ad61;
+}
+.chart-legend {
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 </style>

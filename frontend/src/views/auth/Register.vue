@@ -20,10 +20,6 @@ const form = reactive({
   role: 'caregiver',
 })
 
-function generatePairingCode() {
-  return Array.from({ length: 6 }, () => Math.floor(Math.random() * 10)).join('')
-}
-
 async function handleRegister() {
   error.value = ''
 
@@ -69,10 +65,6 @@ async function handleRegister() {
       role: form.role,
       linkedPatients: [],
       createdAt: serverTimestamp(),
-    }
-
-    if (form.role === 'elderly') {
-      userData.pairingCode = generatePairingCode()
     }
 
     try {
@@ -155,14 +147,14 @@ async function handleRegister() {
 
       <form @submit.prevent="handleRegister" novalidate>
 
-        <!-- Full name -->
+        <!-- Name -->
         <div class="field">
-          <label for="name">Full name</label>
+          <label for="name">Name</label>
           <input
             id="name"
             v-model="form.name"
             type="text"
-            placeholder="Enter your full name"
+            placeholder="Enter your Name"
             autocomplete="name"
           />
         </div>

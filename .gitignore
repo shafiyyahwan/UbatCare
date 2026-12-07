@@ -7,3 +7,9 @@ __pycache__/
 serviceAccountKey.json
 dist/
 backend/uploads/
+.env
+.env.local
+*firebase-adminsdk*.json
+serviceAccountKey.json
+ubatcare-test.json
+firebase.js
