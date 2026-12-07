@@ -32,7 +32,7 @@ const { familyMembers, selectedPatientId, selectPatient, patientInitial } =
         @click="selectPatient(patient.id)"
       >
         <span class="pill-avatar">{{ patientInitial(patient) }}</span>
-        {{ displayName(patient) }}
+        {{ displayName(patient.name) }}
 
         <span v-if="patient.status === 'pending'" class="pending-tag">
           Awaiting approval

@@ -129,7 +129,11 @@ const picture = computed(
     "",
 );
 function openEdit() {
-  draft.value = { ...profile.value };
+  draft.value = {
+    ...profile.value,
+    // Display-only: show the capitalised name in the edit form.
+    name: displayName(profile.value.name),
+  };
   modal.value = "edit";
 }
 function openPhoto() {
@@ -395,7 +399,9 @@ async function logout() {
       </div>
       <div v-for="[key, label] in fields" :key="key" class="field">
         <small>{{ label }}</small
-        ><strong>{{ profile[key] || "Not provided" }}</strong>
+        ><strong>{{
+            key === "name" ? displayName(profile[key]) || "Not provided" : profile[key] || "Not provided"
+          }}</strong>
       </div>
     </section>
     <section class="profile-panel caregivers-card">
