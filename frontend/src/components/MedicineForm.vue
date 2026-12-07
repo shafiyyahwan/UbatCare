@@ -583,10 +583,18 @@ async function save() {
 }
 
 input[type="time"] {
+  display: block;
   width: 100%;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input[type="time"]::-webkit-date-and-time-value {
+  text-align: left;
+  min-width: 0;
 }
 
 h1 {
