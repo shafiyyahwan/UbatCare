@@ -6,7 +6,7 @@ const route = useRoute();
 
 const navItems = [
   { id: "home", label: "Home", path: "/caregiver/dashboard" },
-  { id: "medicines", label: "Medicines", path: "/caregiver/medicines" },
+  { id: "medicines", label: "Medicine", path: "/caregiver/medicines" },
   { id: "reports", label: "Reports", path: "/caregiver/reports" },
   { id: "profile", label: "Profile", path: "/caregiver/profile" },
 ];

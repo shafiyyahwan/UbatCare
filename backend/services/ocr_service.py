@@ -383,10 +383,22 @@ medication packaging or dispensing label.
 The label may be in English, Malay or a mixture of both.
 
 MEDICATION NAME
-Identify the complete medication product name as printed.
-Preserve visible generic or brand names, formulation,
-strength when included in the name, and identifiers such
-as IP, BP, USP or (ACC).
+Extract only the medication brand or generic name.
+
+Exclude strength, dosage quantity, dosage form,
+and packaging quantity.
+
+Preserve clinically relevant formulation identifiers
+such as ER, XR, SR and CR.
+
+Examples:
+"AMOXICILLIN 250 MG CAPSULES" -> "Amoxicillin"
+"VERAPAMIL ER 240 MG TABLET" -> "Verapamil ER"
+
+Extract strength separately in the strength field.
+
+If the medication name cannot be identified,
+return null.
 
 For example:
 "VERAPAMIL ER 240 MG TABLET"
@@ -406,23 +418,30 @@ For example: "500 mg".
 Otherwise, return null.
 
 AMOUNT AND UNIT
-Extract the amount of medicine per dose only when explicitly
-stated in the dosage instructions.
+Extract the quantity per dose from the printed dosage
+instructions, including instructions written in uppercase.
 
 Examples:
-"Take 1 tablet" -> amount: "1", unit: "Tablet(s)"
+"TAKE 1 CAPSULE BY MOUTH" -> amount: "1", unit: "Capsule(s)"
+"Take 2 tablets" -> amount: "2", unit: "Tablet(s)"
 "Take 5 mL" -> amount: "5", unit: "mL"
-"1 biji" -> amount: "1", unit: "Tablet(s)"
 "1 kapsul" -> amount: "1", unit: "Capsule(s)"
 "2 titik" -> amount: "2", unit: "Drop(s)"
 
 Supported units:
-Tablet(s), Capsule(s), mL, mg, Drop(s), Puff(s), Sachet(s),
-Other.
+Tablet(s), Capsule(s), mL, mg, Drop(s), Puff(s),
+Sachet(s), Other.
 
-Only select a unit when it is clearly supported by the label.
-Do not confuse medicine strength with the amount per dose.
-Otherwise, return null for both fields.
+Distinguish between:
+- Strength: e.g. 250 mg.
+- Amount per dose: e.g. 1 capsule.
+- Total quantity supplied: e.g. QTY: 28.
+
+Return amount as a numeric string.
+Return null only for fields that cannot be identified
+from the printed instructions.
+
+Do not guess or calculate missing dosage information.
 
 FREQUENCY
 Extract the number of doses per day only when explicitly
@@ -493,16 +512,35 @@ Do not guess the source.
 Otherwise, return null.
 
 EXPIRY DATE
-Extract the expiry date only when clearly identified by
-labels such as "EXP", "Expiry Date", "Use By" or
-"Tarikh Luput".
+Extract the expiry date explicitly identified by labels
+such as "EXP", "Expiry Date", "Expiration Date",
+"Use By" or "Tarikh Luput".
 
-Return it exactly as printed.
+Recognise different date formats, including but not limited to:
+- DD/MM/YYYY
+- MM/DD/YYYY
+- DD/MM/YY
+- MM/DD/YY
+- YYYY-MM-DD
+- DD-MM-YYYY
+- DD MMM YYYY
+- MMM DD, YYYY
+- MM/YYYY
+- MM/YY
+- MMM YYYY
+- YYYY/MM
 
-Do not confuse it with manufacturing dates, filled dates
-or prescription refill deadlines.
+Normalise unambiguous complete dates to YYYY-MM-DD.
 
-If missing, unclear or invalid, return null.
+For month-and-year-only dates, preserve the available
+information without inventing a specific day.
+
+If the date format is ambiguous, require manual verification.
+
+Do not confuse expiry dates with manufacturing,
+dispensing or prescription dates.
+
+Return null if missing or unreadable.
 
 DOSAGE INSTRUCTION
 Preserve the complete prescribed dosage instruction

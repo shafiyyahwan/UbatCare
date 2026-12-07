@@ -29,6 +29,7 @@ const form = reactive({
   strength: "",
   amount: "",
   unit: "",
+  noFixedQuantity: false,
   frequency: "",
   times: [],
   meal: "",
@@ -74,6 +75,7 @@ watch(editingMed, (med) => {
     strength: med.strength || "",
     amount: manual.amount ?? "",
     unit: manual.unit || "",
+    noFixedQuantity: manual.noFixedQuantity === true,
     frequency: manual.frequency || med.times?.length || "",
     times: [...(manual.times || med.times || [])],
     meal: med.meal_instruction || "",
@@ -144,10 +146,15 @@ watch(
   { immediate: true },
 );
 
+
+
 watch(
-  () => form.amount,
+  () => form.noFixedQuantity,
   (value) => {
-    if (value === "") form.unit = "";
+    if (value) {
+      form.amount = "";
+      form.unit = "";
+    }
   },
 );
 
@@ -184,8 +191,9 @@ function displayTime(time) {
 
 const dosageValid = computed(
   () =>
-    form.amount === "" ||
-    (Number.isFinite(Number(form.amount)) &&
+    form.noFixedQuantity ||
+    (form.amount !== "" &&
+      Number.isFinite(Number(form.amount)) &&
       Number(form.amount) > 0 &&
       !!form.unit),
 );
@@ -237,7 +245,9 @@ async function save() {
     strength: form.strength,
     purpose: form.purpose,
 
-    quantity: [form.amount, form.unit].filter(Boolean).join(" "),
+    quantity: form.noFixedQuantity
+      ? "No fixed quantity"
+      : [form.amount, form.unit].filter(Boolean).join(" "),
 
     meal_instruction: form.meal,
     additional_instructions: form.notes,
@@ -292,12 +302,11 @@ async function save() {
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          stroke-width="2"
+          stroke-width="2.4"
           stroke-linecap="round"
           stroke-linejoin="round"
         >
-          <path d="m12 19-7-7 7-7" />
-          <path d="M5 12h14" />
+          <path d="m15 18-6-6 6-6" />
         </svg>
       </button>
 
@@ -384,12 +393,15 @@ async function save() {
       <div class="two">
         <label>
           Quantity per Dose
+          <span v-if="!form.noFixedQuantity" class="required">*</span>
           <input
             v-model="form.amount"
             type="number"
             min="0.000001"
             step="any"
             placeholder="Enter quantity"
+            :required="!form.noFixedQuantity"
+            :disabled="form.noFixedQuantity"
             @keydown="preventNegative"
             @input="positiveInput('amount')"
           />
@@ -397,12 +409,12 @@ async function save() {
 
         <label>
           Unit
-          <span v-if="form.amount !== ''" class="required">*</span>
+          <span v-if="!form.noFixedQuantity" class="required">*</span>
 
           <select
             v-model="form.unit"
-            :disabled="form.amount === ''"
-            :required="form.amount !== ''"
+            :disabled="form.noFixedQuantity"
+            :required="!form.noFixedQuantity"
           >
             <option value="" disabled>Select unit</option>
 
@@ -412,6 +424,11 @@ async function save() {
           </select>
         </label>
       </div>
+
+      <label class="quantity-checkbox">
+        <input v-model="form.noFixedQuantity" type="checkbox" />
+        <span>No fixed quantity</span>
+      </label>
 
       <!-- Medication Schedule -->
 
@@ -585,13 +602,16 @@ h3 {
 }
 
 .back {
-  width: 42px;
-  min-height: 42px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  background: var(--lavender);
   color: var(--primary-dark, #7045a0);
+  cursor: pointer;
 }
 
 /* Form */
@@ -886,5 +906,24 @@ textarea:focus-visible {
   margin-top: 10px;
   background: #e9dff5;
   color: #643b91;
+}
+ .quantity-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -5px 0 14px;
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.quantity-checkbox input {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: #8965b6;
+  cursor: pointer;
 }
 </style>

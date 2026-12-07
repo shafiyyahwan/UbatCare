@@ -1,26 +1,44 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
-import {
-  arrayUnion,
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  onSnapshot,
-  orderBy,
-  query,
-  updateDoc,
-  where,
-} from "firebase/firestore";
+import { useFamily } from "../../composables/useFamily";
+import { onAuthStateChanged } from "firebase/auth";
+import { doc, collection, query, where, onSnapshot } from "firebase/firestore";
+import caregiver from "../../assets/caregiver.png";
 import { auth, db } from "../../firebase";
-
+import { displayName } from "../../utils/format";
 const router = useRouter();
-
-/* ---------- Caregiver identity ---------- */
-
-const caregiverName = ref("");
-
+const { familyMembers, selectedPatientId, selectedPatient, selectPatient, meds, loading, error } = useFamily();
+const user = ref({name: ""});
+const logs = ref([]);
+const intakeLoading = ref(false);
+const intakeError = ref("");
+let stopProfile, stopLogs, generation = 0;
+const unsubscribe = onAuthStateChanged(auth, current => {
+  stopProfile?.(); user.value = {name: ""};
+  if (!current) { stopLogs?.(); ++generation; logs.value = []; return; }
+  stopProfile = onSnapshot(doc(db, "users", current.uid), snap => {
+    if (auth.currentUser?.uid === current.uid) user.value.name = snap.data()?.name || "Caregiver";
+  }, () => { user.value.name = "Caregiver"; });
+});
+watch(selectedPatientId, id => {
+  const version = ++generation;
+  stopLogs?.(); logs.value = []; intakeError.value = "";
+  intakeLoading.value = !!id;
+  if (!id || !auth.currentUser || !familyMembers.value.some(p => p.id === id)) { intakeLoading.value = false; return; }
+  const uid = auth.currentUser.uid;
+  stopLogs = onSnapshot(query(collection(db, "dose_logs"), where("elderlyId", "==", id)), snap => {
+    if (version !== generation || auth.currentUser?.uid !== uid) return;
+    logs.value = snap.docs.map(d => d.data()); intakeLoading.value = false;
+  }, err => {
+    if (version !== generation) return;
+    logs.value = []; intakeError.value = err.message; intakeLoading.value = false;
+  });
+}, { immediate: true, flush: "sync" });
+onUnmounted(() => { ++generation; unsubscribe(); stopProfile?.(); stopLogs?.(); });
+const ready = computed(() => !!selectedPatient.value && !loading.value && !intakeLoading.value && !error.value && !intakeError.value);
+const intake = computed(() => Object.fromEntries(logs.value.filter(l => l.elderlyId === selectedPatientId.value).map(l => [`${l.medicationId}|${l.date}|${l.scheduledTime}`, {...l, taken: ["taken", "taken_late"].includes(l.status)}])));
+function intakeKey(id, time) { return `${id}|${today.value}|${time}`; }
 /* ---------- Date and greeting ---------- */
 
 const now = ref(new Date());
@@ -34,8 +52,17 @@ onMounted(() => {
 
 onUnmounted(() => clearInterval(timer));
 
+const greeting = computed(() => {
+  const hour = Number(clock.value.hour);
+
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+});
+
 const currentDate = computed(() =>
   now.value.toLocaleDateString("en-GB", {
+    timeZone: "Asia/Kuala_Lumpur",
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -43,529 +70,410 @@ const currentDate = computed(() =>
   }),
 );
 
-const greeting = computed(() => {
-  const hour = now.value.getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
-});
-
-/* ---------- Account linking ---------- */
-
-const pairingCode = ref("");
-const linking = ref(false);
-const linkError = ref("");
-const linkSuccess = ref("");
-
-/* ---------- Linked patients (switcher) ---------- */
-
-const linkedPatients = ref([]);
-const selectedPatientId = ref("");
-const loadingPatients = ref(true);
-
-let unsubscribePatients = null;
-
-onMounted(() => {
-  auth.onAuthStateChanged(async (user) => {
-    if (unsubscribePatients) {
-      unsubscribePatients();
-      unsubscribePatients = null;
-    }
-
-    if (!user) {
-      linkedPatients.value = [];
-      loadingPatients.value = false;
-      return;
-    }
-
-    // Load caregiver's own profile for the greeting.
-    try {
-      const caregiverDoc = await getDoc(doc(db, "users", user.uid));
-      if (caregiverDoc.exists()) {
-        caregiverName.value = caregiverDoc.data().name || "";
-      }
-    } catch {
-      caregiverName.value = "";
-    }
-
-    const patientsQuery = query(
-      collection(db, "users"),
-      where("linkedPatients", "array-contains", user.uid),
-      where("role", "==", "elderly"),
-    );
-
-    loadingPatients.value = true;
-    unsubscribePatients = onSnapshot(
-      patientsQuery,
-      (snapshot) => {
-        linkedPatients.value = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        }));
-        loadingPatients.value = false;
-
-        if (
-          selectedPatientId.value &&
-          !linkedPatients.value.some((p) => p.id === selectedPatientId.value)
-        ) {
-          selectedPatientId.value = "";
-        }
-      },
-      () => {
-        loadingPatients.value = false;
-      },
-    );
-  });
-});
-
-onUnmounted(() => {
-  if (unsubscribePatients) unsubscribePatients();
-});
-
-async function linkPatient() {
-  linkError.value = "";
-  linkSuccess.value = "";
-
-  const code = pairingCode.value.trim();
-  if (!/^\d{6}$/.test(code)) {
-    linkError.value = "Please enter a 6-digit pairing code.";
-    return;
-  }
-
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    linkError.value = "You are signed out. Please sign in again.";
-    return;
-  }
-
-  if (linkedPatients.value.some((p) => p.pairingCode === code)) {
-    linkError.value = "You are already connected to this family member.";
-    return;
-  }
-
-  linking.value = true;
-
-  try {
-    const resultsQuery = query(
-      collection(db, "users"),
-      where("pairingCode", "==", code),
-      where("role", "==", "elderly"),
-    );
-    const snapshot = await getDocs(resultsQuery);
-
-    if (snapshot.empty) {
-      linkError.value = "No family member found with that code. Please check and try again.";
-      return;
-    }
-
-    const patientDoc = snapshot.docs[0];
-    const patientId = patientDoc.id;
-    const patientName = patientDoc.data().name || "patient";
-
-    if (patientId === currentUser.uid) {
-      linkError.value = "You cannot link your own account.";
-      return;
-    }
-  } catch (err) {
-    if (err?.code === "permission-denied") {
-      linkError.value =
-        "Connection blocked by app settings. Please try again later.";
-      return;
-    }
-    linkError.value =
-      "Linking failed. Please check your connection and try again.";
-    return;
-  }
-
-  try {
-    await updateDoc(doc(db, "users", currentUser.uid), {
-      linkedPatients: arrayUnion(patientId),
-    });
-    await updateDoc(doc(db, "users", patientId), {
-      linkedPatients: arrayUnion(currentUser.uid),
-    });
-
-    linkSuccess.value = `You are now connected with ${patientName}!`;
-    pairingCode.value = "";
-  } catch (err) {
-    if (err?.code === "permission-denied") {
-      linkError.value =
-        "Connection blocked by app settings. Please try again later.";
-    } else {
-      linkError.value =
-        "Linking failed. Please check your connection and try again.";
-    }
-  } finally {
-    linking.value = false;
-  }
-}
-
-const selectedPatient = computed(() =>
-  linkedPatients.value.find((p) => p.id === selectedPatientId.value) || null,
+const dateKey = computed(() =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
+    .formatToParts(now.value)
+    .filter((p) => p.type !== "literal")
+    .reduce((a, p) => ({ ...a, [p.type]: p.value }), {}),
 );
-
-function patientInitial(patient) {
-  return (patient?.name || "?").charAt(0).toUpperCase();
-}
-
-/* ---------- Navigation ---------- */
-
-function goMedicines() {
-  router.push("/caregiver/medicines");
-}
-
-function goReports() {
-  router.push("/caregiver/reports");
-}
-
-/* ---------- Medication management ---------- */
-
-const meds = ref([]);
-const loadingMeds = ref(false);
-
-let unsubscribeMeds = null;
-
-watch(selectedPatientId, (elderlyId) => {
-  if (unsubscribeMeds) {
-    unsubscribeMeds();
-    unsubscribeMeds = null;
-  }
-
-  meds.value = [];
-
-  if (!elderlyId) return;
-
-  loadingMeds.value = true;
-  const medsQuery = query(
-    collection(db, "medications"),
-    where("elderlyId", "==", elderlyId),
-  );
-  unsubscribeMeds = onSnapshot(
-    medsQuery,
-    (snapshot) => {
-      meds.value = snapshot.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .filter((m) => m.active !== false)
-        .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-      loadingMeds.value = false;
-    },
-    () => {
-      loadingMeds.value = false;
-    },
-  );
-});
-
-onUnmounted(() => {
-  if (unsubscribeMeds) unsubscribeMeds();
-});
-
-const lowStockMeds = computed(() =>
-  meds.value.filter(
-    (m) =>
-      Number(m.remainingQuantity ?? 0) <= Number(m.refillThreshold ?? 0),
+const today = computed(
+  () => `${dateKey.value.year}-${dateKey.value.month}-${dateKey.value.day}`,
+);
+const clock = computed(() =>
+  Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kuala_Lumpur",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(now.value)
+      .map((p) => [p.type, p.value]),
   ),
 );
 
-/* ---------- Live adherence and history ---------- */
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-const doseLogs = ref([]);
-const loadingLogs = ref(false);
+/* ---------- Medication progress ---------- */
 
-let unsubscribeLogs = null;
+// Flat dose list derived from medicines + intake records.
+// Drafts and medicines with reminders turned off are skipped, and
+// invalid or empty times are ignored so one bad record cannot break Home.
+const doses = computed(() =>
+  meds.value
+    .filter((med) => med.status !== "draft")
+    .flatMap((med) =>
+      [...new Set(med.times || [])]
+        .filter((time) => typeof time === "string" && TIME_PATTERN.test(time))
+        .map((time) => {
+          const hour = Number(time.split(":")[0]);
+          const record = intake.value[intakeKey(med.id, time)] || {};
 
-watch(selectedPatientId, (elderlyId) => {
-  if (unsubscribeLogs) {
-    unsubscribeLogs();
-    unsubscribeLogs = null;
-  }
+          return {
+            id: med.id,
+            key: intakeKey(med.id, time),
+            name: med.name,
+            // Scanned medicines show the instruction exactly as printed on the label.
+            purpose: med.purpose || med.dosage_instruction || "",
+            dosage:
+              [med.manual?.amount, med.manual?.unit]
+                .filter((v) => v != null && v !== "")
+                .join(" ") ||
+              
+              "—",
+            time,
+            period: hour < 12 ? "Morning" : hour < 18 ? "Afternoon" : "Night",
+            taken: !!record.taken,
+            status: record.status || "",
+            withFood:
+              String(med.meal_instruction || "")
+                .trim()
+                .toLowerCase() === "with food",
+            remindersEnabled: med.remindersEnabled !== false,
+            takenAt: record.takenAt || null,
+          };
+        }),
+    ),
+);
 
-  doseLogs.value = [];
+const totalCount = computed(() => doses.value.length);
 
-  if (!elderlyId) return;
+const takenCount = computed(
+  () => doses.value.filter((med) => med.taken).length,
+);
 
-  loadingLogs.value = true;
-  const logsQuery = query(
-    collection(db, "dose_logs"),
-    where("elderlyId", "==", elderlyId),
-    orderBy("takenAt", "desc"),
-  );
-  unsubscribeLogs = onSnapshot(
-    logsQuery,
-    (snapshot) => {
-      doseLogs.value = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...d.data(),
-      }));
-      loadingLogs.value = false;
+const missedCount = computed(
+  () => doses.value.filter((m) => m.status === "missed").length,
+);
+const remainingCount = computed(
+  () => totalCount.value - takenCount.value - missedCount.value,
+);
+
+const progressPercent = computed(() =>
+  totalCount.value
+    ? Math.round((takenCount.value / totalCount.value) * 100)
+    : 0,
+);
+
+const circumference = 2 * Math.PI * 50;
+
+// Donut segments: Taken, then Missed, then Remaining (background ring),
+// each sized by its share of today's doses and stacked without overlap.
+const segments = computed(() => {
+  const total = totalCount.value || 1;
+
+  const takenLength = (takenCount.value / total) * circumference;
+  const missedLength = (missedCount.value / total) * circumference;
+
+  return [
+    {
+      key: "taken",
+      color: "#8b5cc7",
+      dasharray: `${takenLength} ${circumference - takenLength}`,
+      dashoffset: 0,
+      show: takenCount.value > 0,
     },
-    () => {
-      loadingLogs.value = false;
+    {
+      key: "missed",
+      color: "#e2a1a1",
+      dasharray: `${missedLength} ${circumference - missedLength}`,
+      dashoffset: -takenLength,
+      show: missedCount.value > 0,
     },
+  ];
+});
+
+function minutesUntil(time) {
+  const [h, m] = time.split(":").map(Number);
+  return (
+    h * 60 + m - Number(clock.value.hour) * 60 - Number(clock.value.minute)
   );
-});
-
-onUnmounted(() => {
-  if (unsubscribeLogs) unsubscribeLogs();
-});
-
-function formatLogTime(value) {
-  if (!value) return "—";
-  const date = value.toDate ? value.toDate() : new Date(value);
-  return date.toLocaleString("en-GB", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
-
-function logStatus(log) {
-  return (log.status || (log.takenAt ? "TAKEN" : "PENDING")).toUpperCase();
+function timeSlots(doses) {
+  return [...new Set(doses.map((m) => m.time))].map((time) => ({
+    time,
+    doses: doses.filter((m) => m.time === time),
+  }));
 }
-
-const adherenceStats = computed(() => {
-  const taken = doseLogs.value.filter((l) => logStatus(l) === "TAKEN").length;
-  const pending = doseLogs.value.filter((l) => logStatus(l) === "PENDING").length;
-  const missed = doseLogs.value.filter((l) => logStatus(l) === "MISSED").length;
-  const total = doseLogs.value.length;
-
-  return {
-    taken,
-    pending,
-    missed,
-    total,
-    percent: total ? Math.round((taken / total) * 100) : 0,
-  };
-});
-
-function formatSchedule(times) {
-  return (times || [])
-    .map((t) => {
-      const [hour, minute] = t.split(":").map(Number);
-      const period = hour >= 12 ? "PM" : "AM";
-      return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${period}`;
-    })
-    .join(", ");
+const timeline = computed(() =>
+  ["Morning", "Afternoon", "Night"]
+    .map((period) => ({
+      period,
+      doses: doses.value
+        .filter((med) => med.period === period)
+        .sort((a, b) => a.time.localeCompare(b.time)),
+    }))
+    .filter((group) => group.doses.length),
+);
+const expanded = ref(["Morning", "Afternoon", "Night"]);
+function toggleGroup(period) {
+  expanded.value = expanded.value.includes(period)
+    ? expanded.value.filter((item) => item !== period)
+    : [...expanded.value, period];
 }
+function doseStatus(med) {
+  return ({taken: "Taken", taken_late: "Taken Late", missed: "Missed"})[med.status] || (minutesUntil(med.time) <= -30 ? "Overdue" : "Pending");
+}
+/* ---------- Helpers ---------- */
 
-/* ---------- Sign out ---------- */
+function formatTime(time) {
+  const [hour, minute] = time.split(":").map(Number);
+  const period = hour >= 12 ? "PM" : "AM";
 
-function signOut() {
-  auth.signOut();
-  router.push("/login");
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${period}`;
 }
 </script>
+
 
 <template>
   <div class="dashboard">
     <!-- Scrollable content -->
     <main class="dash-scroll">
-
       <!-- Header -->
       <header class="header">
         <div>
           <p class="date">{{ currentDate }}</p>
           <h1>{{ greeting }},</h1>
-          <h1 class="user-name">{{ caregiverName || "Caregiver" }}!</h1>
+          <h1 class="user-name">{{ displayName(user.name) }}!</h1>
         </div>
-
-        <button class="avatar" aria-label="Sign out" @click="signOut">
-          {{ (caregiverName || "C").charAt(0).toUpperCase() }}
-        </button>
       </header>
 
-      <!-- Account linking banner -->
-      <section class="reminder-banner">
+      <section v-if="familyMembers.length" class="reminder-banner">
         <div class="reminder-text">
-          <h2>Connect to a Family Member</h2>
-          <p>Ask your parent or loved one for the 6-digit code on their app, and type it here.</p>
+          <h2>Caring for your loved ones</h2>
+          <p>Keep track of their medication and daily progress.</p>
         </div>
-
-        <form class="link-form" @submit.prevent="linkPatient" novalidate>
-          <input
-            v-model="pairingCode"
-            type="text"
-            inputmode="numeric"
-            maxlength="6"
-            placeholder="e.g. 483920"
-            aria-label="Connection code"
-            :disabled="linking"
-          />
-          <button type="submit" class="banner-btn" :disabled="linking">
-            {{ linking ? "Connecting..." : "Connect" }}
-          </button>
-        </form>
-
-        <p v-if="linkError" class="banner-error" role="alert">{{ linkError }}</p>
-        <p v-if="linkSuccess" class="banner-success" role="status">{{ linkSuccess }}</p>
+        <img :src="caregiver" alt="" class="reminder-image" />
       </section>
-
-      <!-- Patient switcher pills -->
-      <section class="section">
-        <div class="section-head">
-          <h2>My Family</h2>
-          <span class="count-badge">{{ linkedPatients.length }}</span>
+      <section v-else-if="!error" class="reminder-banner connection-banner">
+        <div class="reminder-text">
+          <h2>Care starts with a connection</h2>
+          <p>Connect with your loved ones to monitor their medication and daily progress.</p>
         </div>
-
-        <p v-if="loadingPatients" class="empty">Loading family members...</p>
-
-        <p v-else-if="linkedPatients.length === 0" class="empty">
-          No family members connected yet. Type their 6-digit code above to
-          connect with them.
-        </p>
-
-        <div v-else class="pill-row">
-          <button
-            v-for="patient in linkedPatients"
-            :key="patient.id"
-            type="button"
-            class="patient-pill"
-            :class="{ active: patient.id === selectedPatientId }"
-            :aria-pressed="patient.id === selectedPatientId"
-            @click="selectedPatientId = patient.id"
-          >
-            <span class="pill-avatar">{{ patientInitial(patient) }}</span>
-            {{ patient.name || "Family member" }}
+        <img :src="caregiver" alt="" class="reminder-image" />
+        <div class="connection-steps">
+          <h3>How to connect</h3>
+          <ol>
+            <li>Ask your family member to generate a pairing code in their Profile.</li>
+            <li>Enter the 6-digit pairing code.</li>
+            <li>Wait for your family member to approve your request.</li>
+          </ol>
+        </div>
+        <button type="button" class="connect-button" @click="router.push({ path: '/caregiver/profile', query: { connect: 'true' } })">Enter Pairing Code</button>
+      </section>
+      <section v-if="familyMembers.length" class="family-selector" aria-label="Choose family member">
+        <div class="section-head"><h2>My Family</h2><span class="family-count">{{ familyMembers.length }} connected</span></div>
+        <div v-if="familyMembers.length" class="family-track">
+          <button v-for="patient in familyMembers" :key="patient.id" type="button"
+            class="family-card" :class="{ active: selectedPatientId === patient.id }"
+            :aria-pressed="selectedPatientId === patient.id" @click="selectPatient(patient.id)">
+            <span class="family-avatar">{{ (patient.name || '?').charAt(0).toUpperCase() }}</span>
+            <span class="family-name">{{ displayName(patient.name) }}</span>
+            <span class="family-state">{{ selectedPatientId === patient.id ? 'Viewing' : 'Select' }}</span>
           </button>
         </div>
       </section>
+      <p v-if="error || intakeError" role="alert">{{ error || intakeError }}</p>
+      <p v-else-if="!familyMembers.length" class="empty-schedule">Your family’s medication progress will appear here once connected.</p>
+      <p v-else-if="familyMembers.length && !ready">Loading schedule...</p>
+      <template v-if="ready">
+      <!-- Today's progress -->
+      <section class="progress-card">
+        <h2>Today's Progress</h2>
 
-      <template v-if="selectedPatient">
+        <div class="progress-content">
+          <div class="progress-chart">
+            <svg viewBox="0 0 120 120">
+              <!-- Remaining ring (background) -->
+              <circle
+                cx="60"
+                cy="60"
+                r="50"
+                fill="none"
+                stroke="#e8ddf8"
+                stroke-width="11"
+              />
 
-        <!-- HOME TAB: overview -->
-        <template v-if="activeTab === 'home'">
-          <!-- Progress -->
-          <section class="progress-card">
-            <h2>How is {{ selectedPatient.name || "they" }} doing?</h2>
+              <!-- Taken and Missed segments, stacked proportionally -->
+              <circle
+                v-for="segment in segments"
+                :key="segment.key"
+                v-show="segment.show"
+                class="progress-ring"
+                cx="60"
+                cy="60"
+                r="50"
+                fill="none"
+                :stroke="segment.color"
+                stroke-width="11"
+                :stroke-dasharray="segment.dasharray"
+                :stroke-dashoffset="segment.dashoffset"
+                transform="rotate(-90 60 60)"
+              />
 
-            <div class="progress-content">
-              <div class="progress-info">
-                <div class="progress-stat">
-                  <span class="stat-dot taken-dot"></span>
-                  <div>
-                    <strong>{{ adherenceStats.taken }}</strong>
-                    <p>Taken</p>
-                  </div>
-                </div>
+              <text x="60" y="58" text-anchor="middle" class="chart-number">
+                {{ takenCount }}/{{ totalCount }}
+              </text>
 
-                <div class="progress-stat">
-                  <span class="stat-dot pending-dot"></span>
-                  <div>
-                    <strong>{{ adherenceStats.pending }}</strong>
-                    <p>Pending</p>
-                  </div>
-                </div>
+              <text x="60" y="76" text-anchor="middle" class="chart-label">
+                Taken
+              </text>
+            </svg>
+          </div>
 
-                <div class="progress-stat">
-                  <span class="stat-dot missed-dot"></span>
-                  <div>
-                    <strong>{{ adherenceStats.missed }}</strong>
-                    <p>Missed</p>
-                  </div>
-                </div>
+          <div class="progress-info">
+            <div class="progress-stat">
+              <span class="stat-dot taken-dot"></span>
+              <div>
+                <strong>{{ takenCount }}</strong>
+                <p>Taken</p>
               </div>
             </div>
 
-            <p class="progress-message">
-              {{ adherenceStats.percent }}% of their recorded doses were taken
-            </p>
-          </section>
+            <div class="progress-stat">
+              <span class="stat-dot missed-dot"></span>
+              <div>
+                <strong>{{ missedCount }}</strong>
+                <p>Missed</p>
+              </div>
+            </div>
 
-          <!-- Low stock alerts -->
-          <section v-if="lowStockMeds.length" class="compact-reminder">
-            <div class="reminder-heading">
-              <svg
-                width="22"
-                height="22"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
+            <div class="progress-stat">
+              <span class="stat-dot remaining-dot"></span>
+              <div>
+                <strong>{{ remainingCount }}</strong>
+                <p>Remaining</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="progress-message">
+          {{ progressPercent }}% of today's schedule completed
+        </p>
+      </section>
+
+      <section class="schedule">
+        <div class="section-head">
+          <h2>Today's Schedule</h2>
+          <button class="see-all" @click="router.push('/caregiver/medicines')">
+            View all
+          </button>
+        </div>
+
+        <p v-if="!timeline.length" class="empty-schedule">No medicines scheduled yet.</p>
+        <div class="period-list">
+          <article
+            v-for="group in timeline"
+            :key="group.period"
+            class="period-card"
+            :class="group.period.toLowerCase()"
+          >
+            <div class="period-header">
+              <button
+                class="period-toggle"
+                :aria-expanded="expanded.includes(group.period)"
+                @click="toggleGroup(group.period)"
               >
-                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
-              </svg>
-              Running Low on Medicine
-            </div>
-            <div class="reminder-inner" aria-live="polite">
-              <p v-for="med in lowStockMeds" :key="med.id">
-                <strong>{{ med.name }}</strong>
-                — only {{ med.remainingQuantity }} left. Time to buy more
-                (alert at {{ med.refillThreshold }}).
-              </p>
-            </div>
-          </section>
-
-          <!-- Today's schedule preview -->
-          <section class="schedule">
-            <div class="section-head">
-              <h2>Today's Medicines</h2>
-              <button class="see-all" @click="goMedicines">
-                Manage
+                <svg
+                  width="26"
+                  height="26"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <template v-if="group.period === 'Morning'">
+                    <path
+                      d="M12 2v2m-7 1 1.5 1.5M2 12h2m15-7-1.5 1.5M12 6a6 6 0 0 1 6 6M6 12a6 6 0 0 1 6-6"
+                    />
+                    <path
+                      d="M7 21a4 4 0 1 1 1-7.9A6 6 0 0 1 19 14a3.5 3.5 0 0 1 0 7Z"
+                    />
+                  </template>
+                  <template v-else-if="group.period === 'Afternoon'">
+                    <circle cx="12" cy="12" r="4" />
+                    <path
+                      d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"
+                    />
+                  </template>
+                  <template v-else>
+                    <path
+                      d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z M18 2v6m-3-3h6"
+                    />
+                  </template>
+                </svg>
+                <span>{{ group.period }}</span
+                ><svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  :class="{ rotated: expanded.includes(group.period) }"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
               </button>
             </div>
-
-            <p v-if="loadingMeds" class="empty">Loading medicines...</p>
-
-            <div v-else-if="meds.length === 0" class="empty">
-              No medicines added yet for {{ selectedPatient.name || "them" }}.
-              Add one from the Medicines tab.
-            </div>
-
-            <div v-else class="med-list">
-              <article v-for="med in meds.slice(0, 3)" :key="med.id" class="med-card">
-                <div class="med-icon">
+            <div v-if="expanded.includes(group.period)" class="period-doses">
+              <div
+                v-for="slot in timeSlots(group.doses)"
+                :key="slot.time"
+                class="period-dose"
+              >
+                <p class="dose-time">{{ formatTime(slot.time) }}</p>
+                <div v-for="med in slot.doses" :key="med.key" class="dose-row">
                   <svg
-                    width="23"
-                    height="23"
+                    class="dose-pill"
+                    width="28"
+                    height="28"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    stroke-width="2"
+                    stroke-width="1.8"
                     stroke-linecap="round"
-                    stroke-linejoin="round"
                   >
-                    <path d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z" />
-                    <path d="m8.5 8.5 7 7" />
+                    <path
+                      d="m10.5 20.5 10-10a5 5 0 0 0-7-7l-10 10a5 5 0 0 0 7 7Z M8.5 8.5l7 7"
+                    />
                   </svg>
-                </div>
+                  <div class="med-details">
+                    <div class="med-title">
+                      <h3>{{ med.name }}</h3>
+                      <span
+                        class="status-pill"
+                        :class="
+                          doseStatus(med).toLowerCase().replaceAll(' ', '-')
+                        "
+                        >{{ doseStatus(med) }}</span
+                      >
+                    </div>
+                    <p>{{ med.dosage }}</p>
+                  </div>
 
-                <div class="med-details">
-                  <h3>{{ med.name }}</h3>
-                  <p>{{ med.dosage }}</p>
-                  <p class="med-time">{{ formatSchedule(med.scheduleTimes) }}</p>
                 </div>
-
-                <span
-                  v-if="Number(med.remainingQuantity ?? 0) <= Number(med.refillThreshold ?? 0)"
-                  class="status status-low"
-                >
-                  Buy more
-                </span>
-              </article>
+              </div>
             </div>
-          </section>
-        </template>
+          </article>
+        </div>
+      </section>
       </template>
-
-      <!-- No patient linked yet -->
-      <template v-if="!selectedPatient">
-        <section class="tab-page">
-          <p class="empty">
-            No family member selected yet. Connect with their 6-digit code above,
-            then tap their name under My Family.
-          </p>
-        </section>
-      </template>
-
-
     </main>
   </div>
 </template>
-
 <style scoped>
 /* ---------- Layout ---------- */
 
 .dashboard {
+  position: relative;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -630,14 +538,24 @@ function signOut() {
   cursor: pointer;
 }
 
-/* ---------- Linking banner (reminder-banner mirror) ---------- */
+/* ---------- Reminder banner ---------- */
 
 .reminder-banner {
   position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 125px;
   padding: 18px;
   margin-bottom: 18px;
+  overflow: hidden;
   border-radius: 20px;
   background: #e8ddf8;
+}
+
+.reminder-text {
+  position: relative;
+  width: 55%;
+  z-index: 1;
 }
 
 .reminder-text h2 {
@@ -649,184 +567,23 @@ function signOut() {
 }
 
 .reminder-text p {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 11px;
   line-height: 1.6;
   color: #75628e;
 }
 
-.link-form {
-  display: flex;
-  gap: 8px;
+.reminder-image {
+  position: absolute;
+  right: -8px;
+  bottom: -10px;
+  width: 55%;
+  height: 115%;
+  object-fit: contain;
+  object-position: right bottom;
 }
 
-.link-form input {
-  flex: 1;
-  min-width: 0;
-  height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: #faf8fd;
-  color: var(--text);
-  font-size: 15px;
-  letter-spacing: 2px;
-  outline: none;
-  transition: 0.2s ease;
-}
-
-.link-form input:focus {
-  border-color: var(--primary-dark);
-  box-shadow: 0 0 0 3px rgba(139, 92, 199, 0.1);
-}
-
-.banner-btn {
-  min-height: 44px;
-  padding: 10px 18px;
-  border: none;
-  border-radius: 12px;
-  background: var(--primary);
-  color: white;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(139, 92, 199, 0.2);
-  transition: 0.2s ease;
-}
-
-.banner-btn:hover {
-  background: var(--primary-dark);
-}
-
-.banner-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.banner-error,
-.banner-success {
-  margin: 10px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.banner-error {
-  color: var(--danger);
-}
-
-.banner-error.dark {
-  color: #b32424;
-}
-
-.banner-success {
-  color: var(--success);
-}
-
-.banner-success.dark {
-  color: #258647;
-}
-
-/* ---------- Sections ---------- */
-
-.section {
-  margin-bottom: 20px;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.section-head h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.count-badge {
-  min-width: 22px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--lavender);
-  color: var(--primary-dark);
-  font-size: 11px;
-  font-weight: 600;
-  text-align: center;
-}
-
-.see-all {
-  padding: 8px 0;
-  border: none;
-  background: transparent;
-  color: var(--primary-dark);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.empty {
-  padding: 16px;
-  border: 1px dashed var(--border);
-  border-radius: 16px;
-  background: var(--surface);
-  font-size: 12px;
-  color: var(--muted);
-}
-
-
-/* ---------- Patient switcher pills (role-picker mirror) ---------- */
-
-.pill-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.patient-pill {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 8px 14px 8px 8px;
-  border: 1.5px solid var(--border);
-  border-radius: 999px;
-  background: #faf8fd;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: 0.2s ease;
-}
-
-.patient-pill.active {
-  border-color: var(--primary);
-  background: var(--lavender);
-  color: var(--primary-dark);
-  font-weight: 600;
-}
-
-.pill-avatar {
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--lavender);
-  color: var(--primary-dark);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.patient-pill.active .pill-avatar {
-  background: white;
-}
-
-/* ---------- Adherence progress (progress-card mirror) ---------- */
+/* ---------- Today's progress ---------- */
 
 .progress-card {
   padding: 18px;
@@ -850,9 +607,38 @@ function signOut() {
   gap: 16px;
 }
 
+.progress-chart {
+  width: 125px;
+  height: 125px;
+  flex-shrink: 0;
+}
+
+.progress-chart svg {
+  width: 100%;
+  height: 100%;
+}
+
+.progress-ring {
+  transition: stroke-dashoffset 0.6s ease;
+}
+
+.chart-number {
+  font-family: inherit;
+  font-size: 25px;
+  font-weight: 700;
+  fill: var(--text);
+}
+
+.chart-label {
+  font-family: inherit;
+  font-size: 11px;
+  fill: var(--muted);
+}
+
 .progress-info {
   display: flex;
-  gap: 24px;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .progress-stat {
@@ -872,12 +658,12 @@ function signOut() {
   background: var(--primary);
 }
 
-.pending-dot {
+.remaining-dot {
   background: var(--lavender);
 }
 
 .missed-dot {
-  background: var(--danger);
+  background: #e2a1a1;
 }
 
 .progress-stat strong {
@@ -901,66 +687,39 @@ function signOut() {
   color: var(--muted);
 }
 
-/* ---------- Low stock compact reminder (compact-reminder mirror) ---------- */
+/* ---------- Medication schedule ---------- */
 
-.compact-reminder {
-  padding: 12px;
-  margin-bottom: 16px;
-  border-radius: 18px;
-  background: #8b5cc7;
-  color: white;
-}
-
-.reminder-heading {
+.section-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  font-size: 14px;
+  margin-bottom: 12px;
+}
+
+.section-head h2 {
+  margin: 0;
+  font-size: 17px;
   font-weight: 600;
-  margin-bottom: 8px;
-}
-
-.reminder-inner {
-  background: white;
   color: var(--text);
-  border-radius: 12px;
-  padding: 12px;
 }
 
-.reminder-inner p {
-  margin: 3px 0;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-/* ---------- Medication cards (med-card mirror) ---------- */
-
-.med-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.med-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: white;
-}
-
-.med-icon {
-  width: 43px;
-  height: 43px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  background: var(--lavender);
+.see-all {
+  padding: 8px 0;
+  border: none;
+  background: transparent;
   color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.empty-schedule {
+  margin: 20px 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
 }
 
 .med-details {
@@ -982,272 +741,9 @@ function signOut() {
   color: var(--muted);
 }
 
-.med-details .med-time {
-  color: var(--primary-dark);
-  font-weight: 500;
-}
-
-.med-details .med-stock {
-  color: var(--text);
-}
-
-.med-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.status {
-  flex-shrink: 0;
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.status-taken {
-  background: #e5f6e9;
-  color: #258647;
-}
-
-.status-pending {
-  background: #fff2d9;
-  color: #986300;
-}
-
-.status-low {
-  background: #fdeaea;
-  color: var(--danger);
-}
-
-.ghost-btn {
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: white;
-  color: var(--primary-dark);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: 0.2s ease;
-}
-
-.ghost-btn:hover {
-  border-color: var(--primary);
-  background: var(--lavender);
-}
-
-.ghost-btn.danger {
-  color: var(--danger);
-}
-
-/* ---------- History tab ---------- */
-
-.tab-page h1 {
-  margin: 0 0 10px;
-  font-size: 23px;
-  color: var(--text);
-}
-
-.page-description {
-  margin-bottom: 20px;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-/* ---------- Modal (reminder-overlay/dialog mirror) ---------- */
-
-.reminder-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background: #0006;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-}
-
-.reminder-dialog {
-  background: white;
-  border-radius: 20px;
-  padding: 20px;
-  width: min(340px, 100%);
-  box-sizing: border-box;
-  color: var(--text);
-  max-height: 100%;
-  overflow-y: auto;
-}
-
-.med-dialog {
-  width: min(360px, 100%);
-}
-
-.dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.dialog-head h2 {
-  margin: 0;
-  font-size: 20px;
-}
-
-.dialog-close {
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 4px 8px;
-}
-
-.scan-box {
-  padding: 14px;
-  margin-bottom: 14px;
-  border-radius: 16px;
-  background: var(--lavender);
-}
-
-.scan-box h3 {
-  margin: 0 0 4px;
-  font-size: 14px;
-  color: var(--primary-dark);
-}
-
-.scan-box p {
-  margin: 0 0 10px;
-  font-size: 11px;
-  color: #75628e;
-}
-
-.scan-box input[type="file"] {
-  width: 100%;
-  font-size: 11px;
-  color: var(--muted);
-  margin-bottom: 10px;
-}
-
-.dialog-field {
-  margin-bottom: 10px;
-}
-
-.dialog-field label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text);
-}
-
-.dialog-field input {
-  width: 100%;
-  height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: #faf8fd;
-  color: var(--text);
-  font-size: 13px;
-  outline: none;
-  transition: 0.2s ease;
-}
-
-.dialog-field input:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(139, 92, 199, 0.1);
-}
-
-.dialog-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-.dialog-btn {
-  min-height: 44px;
-  padding: 10px 16px;
-  border: none;
-  border-radius: 12px;
-  background: var(--primary);
-  color: white;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(139, 92, 199, 0.2);
-  transition: 0.2s ease;
-}
-
-.dialog-btn:hover {
-  background: var(--primary-dark);
-}
-
-.dialog-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.dialog-btn.wide {
-  width: 100%;
-  margin-top: 6px;
-}
-
-/* ---------- Fixed bottom navbar (bottom-nav mirror) ---------- */
-
-.bottom-nav {
-  flex-shrink: 0;
-  display: flex;
-  justify-content: space-around;
-  gap: 2px;
-  padding: 8px 6px;
-  background: white;
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -4px 18px rgba(112, 66, 173, 0.05);
-}
-
-.nav-item {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 0;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.nav-icon {
-  width: 48px;
-  height: 35px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  transition: 0.2s ease;
-}
-
-.nav-item.active {
-  color: var(--primary-dark);
-  font-weight: 600;
-}
-
-.nav-item.active .nav-icon {
-  background: var(--lavender);
-}
-
 /* ---------- Accessibility ---------- */
 
-button:focus-visible,
-input:focus-visible {
+button:focus-visible {
   outline: 3px solid var(--primary-dark);
   outline-offset: 3px;
 }
@@ -1258,10 +754,367 @@ input:focus-visible {
   }
 }
 
-@media (max-width: 500px) {
-  .link-form input,
-  .dialog-field input {
-    font-size: 16px;
-  }
+/* Compact reminder and pastel schedule */
+.compact-reminder {
+  padding: 12px;
+  margin-bottom: 16px;
+  border-radius: 18px;
+  background: #8b5cc7;
+  color: white;
 }
+.reminder-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.reminder-inner {
+  background: white;
+  color: var(--text);
+  border-radius: 12px;
+  padding: 12px;
+}
+.reminder-inner p {
+  margin: 3px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.reminder-inner strong {
+  font-size: 22px;
+}
+.reminder-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  background: #0006;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.reminder-dialog {
+  background: white;
+  border-radius: 20px;
+  padding: 20px;
+  width: min(340px, 100%);
+  box-sizing: border-box;
+  color: var(--text);
+}
+.reminder-dialog h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.reminder-dialog button,
+.sound-setting {
+  border: 0;
+  border-radius: 12px;
+  padding: 12px;
+  background: #8053b6;
+  color: white;
+  font: inherit;
+  cursor: pointer;
+}
+.sound-setting {
+  margin-bottom: 16px;
+}
+.period-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.period-card {
+  border-radius: 16px;
+  padding: 16px;
+  background: var(--period-bg);
+  color: var(--period-ink);
+}
+.period-card.morning {
+  --period-bg: #fff0bd;
+  --period-ink: #98600e;
+}
+.period-card.afternoon {
+  --period-bg: #dfebff;
+  --period-ink: #285fa8;
+}
+.period-card.night {
+  --period-bg: #ead9fc;
+  --period-ink: #7840ad;
+}
+.period-header,
+.dose-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.period-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.period-toggle svg {
+  flex-shrink: 0;
+}
+.period-toggle .rotated {
+  transform: rotate(180deg);
+}
+.period-doses {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.period-dose {
+  background: white;
+  border-radius: 12px;
+  padding: 16px;
+}
+.period-dose .dose-row + .dose-row {
+  border-top: 1px solid #eee8f3;
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.dose-time {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.dose-pill {
+  flex-shrink: 0;
+}
+.check-target {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.dose-check {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid #a3a3a3;
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+.period-header .dose-check {
+  border-color: currentColor;
+}
+.dose-check.checked {
+  background: #258647;
+  border-color: #258647;
+  color: white;
+}
+.dose-check.mixed {
+  border-color: currentColor;
+}
+.check-target:disabled {
+  cursor: default;
+}
+.check-target:disabled .dose-check:not(.checked) {
+  opacity: 0.45;
+}
+.record-link {
+  background: transparent;
+  border: 0;
+  color: var(--primary-dark);
+  padding: 8px 0;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.close-reminder {
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  color: white;
+  font-size: 26px;
+  cursor: pointer;
+  min-width: 44px;
+  min-height: 44px;
+}
+.reminder-dialog {
+  position: relative;
+}
+.reminder-dialog .dialog-close {
+  position: absolute;
+  right: 8px;
+  top: 4px;
+  background: transparent;
+  color: #513c70;
+  font-size: 24px;
+  padding: 4px 10px;
+}
+.reminder-dialog h2 {
+  padding-right: 24px;
+}
+.intake-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 85%;
+  overflow: auto;
+}
+.intake-dialog small {
+  color: var(--muted);
+}
+.reminder-inner .meal-note {
+  margin-top: 10px;
+  color: #684398;
+  font-weight: 600;
+}
+.med-details .overdue {
+  color: #a34422;
+  font-weight: 600;
+}
+
+.med-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.status-pill {
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.status-pill.pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+.status-pill.taken {
+  background: #dcfce7;
+  color: #166534;
+}
+.status-pill.taken-late {
+  background: #ffedd5;
+  color: #c2410c;
+}
+.status-pill.overdue {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.status-pill.missed {
+  background: #f3e8ff;
+  color: #7e22ce;
+}
+.dose-check.missed {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: white;
+}
+.intake-overlay {
+  align-items: end;
+  padding: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.intake-dialog {
+  width: min(100%, 480px);
+  border-radius: 24px 24px 0 0;
+  padding: 20px 20px max(24px, env(safe-area-inset-bottom));
+  gap: 12px;
+}
+.sheet-handle {
+  width: 40px;
+  height: 4px;
+  background: #d5cddd;
+  border-radius: 8px;
+  margin: 0 auto 8px;
+}
+.intake-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #e8ddf8;
+  padding: 14px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.intake-option input {
+  accent-color: #8053b6;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.intake-option small {
+  display: block;
+  margin-top: 4px;
+}
+.intake-actions {
+  display: flex;
+  gap: 10px;
+}
+.intake-actions button {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+.intake-actions .save-intake {
+  background: #8053b6;
+  color: white;
+  border: 1px solid #8053b6;
+}
+.intake-actions .undo-intake {
+  background: white;
+  color: #b91c1c;
+  border: 1px solid #b91c1c;
+}
+.intake-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sheet-enter-active,
+.sheet-leave-active {
+  transition: opacity 0.25s ease;
+}
+.sheet-enter-active .intake-dialog,
+.sheet-leave-active .intake-dialog {
+  transition: transform 0.25s ease;
+}
+.sheet-enter-from,
+.sheet-leave-to {
+  opacity: 0;
+}
+.sheet-enter-from .intake-dialog,
+.sheet-leave-to .intake-dialog {
+  transform: translateY(100%);
+}
+
+ .family-selector { margin-bottom: 20px; }
+.family-count { font-size: 11px; color: var(--muted); }
+.family-track { display: flex; gap: 10px; overflow-x: auto; padding: 4px 3px 10px; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: #d5c2ed transparent; }
+.family-card { flex: 0 0 112px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 12px 8px; border: 1.5px solid var(--border); border-radius: 16px; background: white; color: var(--text); font: inherit; cursor: pointer; scroll-snap-align: start; }
+.family-card.active { border-color: #8b5cc7; background: #f5effc; box-shadow: 0 2px 6px #8b5cc71a; }
+.family-avatar { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: #e8ddf8; color: #684398; font-size: 20px; font-weight: 700; }
+.family-card.active .family-avatar { background: #8b5cc7; color: white; }
+.family-name { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; text-align: center; }
+.family-state { font-size: 10px; color: var(--muted); }
+.family-card.active .family-state { color: #684398; font-weight: 600; }
+
+.connection-banner { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; min-height: 0; }
+.connection-banner .reminder-text { width: auto; min-width: 0; }
+.connection-banner .reminder-image { position: static; width: 120%; height: 180px; object-fit: contain; object-position: center; justify-self: center; transform: translateX(-10px); }
+.connection-steps { grid-column: 1 / -1; border-top: 1px solid #d5c5e9; padding-top: 12px; color: #75628e; }
+.connection-steps h3 { margin: 0 0 8px; font-size: 13px; color: #684398; }
+.connection-steps ol { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.6; }
+.connection-steps li + li { margin-top: 6px; }
+.connection-banner .connect-button { grid-column: 1 / -1; width: 100%; margin-top: 0; box-sizing: border-box; font-size: 13px;}
+.connect-button { margin-top: 12px; padding: 10px 12px; border: 0; border-radius: 10px; background: #8053b6; color: white; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; min-height: 40px; }
 </style>

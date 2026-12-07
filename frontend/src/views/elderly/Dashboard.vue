@@ -6,6 +6,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import elderlyWoman from "../../assets/elderly-woman.png";
 import { auth, db } from "../../firebase";
+import { displayName } from "../../utils/format";
 
 const router = useRouter();
 
@@ -212,9 +213,31 @@ const progressPercent = computed(() =>
 
 const circumference = 2 * Math.PI * 50;
 
-const dashOffset = computed(
-  () => circumference * (1 - progressPercent.value / 100),
-);
+// Donut segments: Taken, then Missed, then Remaining (background ring),
+// each sized by its share of today's doses and stacked without overlap.
+const segments = computed(() => {
+  const total = totalCount.value || 1;
+
+  const takenLength = (takenCount.value / total) * circumference;
+  const missedLength = (missedCount.value / total) * circumference;
+
+  return [
+    {
+      key: "taken",
+      color: "#8b5cc7",
+      dasharray: `${takenLength} ${circumference - takenLength}`,
+      dashoffset: circumference * 0.25,
+      show: takenCount.value > 0,
+    },
+    {
+      key: "missed",
+      color: "#e2a1a1",
+      dasharray: `${missedLength} ${circumference - missedLength}`,
+      dashoffset: circumference * 0.25 - takenLength,
+      show: missedCount.value > 0,
+    },
+  ];
+});
 
 const pendingDoses = computed(() =>
   doses.value
@@ -354,10 +377,54 @@ async function saveAction(action) {
 }
 const intakeModal = ref(null);
 const selectedStatus = ref("");
+
+// All possible intake statuses, in display order.
+const INTAKE_OPTIONS = [
+  {
+    value: "taken",
+    title: "Taken",
+    desc: "I took this dose at the scheduled time.",
+  },
+  {
+    value: "taken_late",
+    title: "Taken Late",
+    desc: "I took this dose after the scheduled time.",
+  },
+  {
+    value: "missed",
+    title: "Missed",
+    desc: "I did not take this scheduled dose.",
+  },
+];
+
+// Status choices for the open intake popup. Before the scheduled time
+// nothing is selectable (guarded elsewhere). Within the overdue window a
+// new record only offers "Taken"; once past the threshold all statuses
+// open up because the dose may have been taken on time but recorded late.
+// Records that already have a saved status always keep every option so
+// they stay editable without silently changing the saved value.
+const intakeStatusOptions = computed(() => {
+  const entry = intakeModal.value;
+  if (!entry) return [];
+  if (entry.med.status) return INTAKE_OPTIONS;
+  const withinWindow =
+    minutesUntil(entry.med.time) >= -reminderSettings.value.overdueHideMinutes;
+  return withinWindow
+    ? INTAKE_OPTIONS.filter((option) => option.value === "taken")
+    : INTAKE_OPTIONS;
+});
+
 function toggleDose(med) {
   if (!ready.value || saving.value || (!med.status && !canOpen(med.time)))
     return;
-  selectedStatus.value = med.status || "";
+  // Preselect the saved status for existing records; for new records
+  // preselect "Taken" only inside the overdue window, otherwise leave
+  // empty so the user chooses manually.
+  selectedStatus.value =
+    med.status ||
+    (minutesUntil(med.time) >= -reminderSettings.value.overdueHideMinutes
+      ? "taken"
+      : "");
   saveError.value = "";
   intakeModal.value = { med, date: today.value, uid: auth.currentUser?.uid };
 }
@@ -422,7 +489,7 @@ function formatTime(time) {
         <div>
           <p class="date">{{ currentDate }}</p>
           <h1>{{ greeting }},</h1>
-          <h1 class="user-name">{{ user.name }}!</h1>
+          <h1 class="user-name">{{ displayName(user.name) }}!</h1>
         </div>
       </header>
 
@@ -450,7 +517,7 @@ function formatTime(time) {
         <div class="progress-content">
           <div class="progress-chart">
             <svg viewBox="0 0 120 120">
-              <!-- Background ring -->
+              <!-- Remaining ring (background) -->
               <circle
                 cx="60"
                 cy="60"
@@ -460,19 +527,20 @@ function formatTime(time) {
                 stroke-width="11"
               />
 
-              <!-- Dynamic progress ring -->
+              <!-- Taken and Missed segments, stacked proportionally -->
               <circle
-                v-if="takenCount > 0"
+                v-for="segment in segments"
+                :key="segment.key"
+                v-show="segment.show"
                 class="progress-ring"
                 cx="60"
                 cy="60"
                 r="50"
                 fill="none"
-                stroke="#8b5cc7"
+                :stroke="segment.color"
                 stroke-width="11"
-                stroke-linecap="round"
-                :stroke-dasharray="circumference"
-                :stroke-dashoffset="dashOffset"
+                :stroke-dasharray="segment.dasharray"
+                :stroke-dashoffset="segment.dashoffset"
                 transform="rotate(-90 60 60)"
               />
 
@@ -496,6 +564,14 @@ function formatTime(time) {
             </div>
 
             <div class="progress-stat">
+              <span class="stat-dot missed-dot"></span>
+              <div>
+                <strong>{{ missedCount }}</strong>
+                <p>Missed</p>
+              </div>
+            </div>
+
+            <div class="progress-stat">
               <span class="stat-dot remaining-dot"></span>
               <div>
                 <strong>{{ remainingCount }}</strong>
@@ -504,10 +580,6 @@ function formatTime(time) {
             </div>
           </div>
         </div>
-        <p v-if="missedCount" class="progress-message">
-          {{ missedCount }} Missed
-        </p>
-
         <p class="progress-message">
           {{ progressPercent }}% of today's schedule completed
         </p>
@@ -770,23 +842,7 @@ function formatTime(time) {
             This dose is not due yet. Follow your prescribed schedule.
           </p>
           <label
-            v-for="option in [
-              {
-                value: 'taken',
-                title: 'Taken',
-                desc: 'I took this dose at the scheduled time.',
-              },
-              {
-                value: 'taken_late',
-                title: 'Taken Late',
-                desc: 'I took this dose after the scheduled time.',
-              },
-              {
-                value: 'missed',
-                title: 'Missed',
-                desc: 'I did not take this scheduled dose.',
-              },
-            ]"
+            v-for="option in intakeStatusOptions"
             :key="option.value"
             class="intake-option"
           >
@@ -1018,6 +1074,10 @@ function formatTime(time) {
 
 .remaining-dot {
   background: var(--lavender);
+}
+
+.missed-dot {
+  background: #e2a1a1;
 }
 
 .progress-stat strong {

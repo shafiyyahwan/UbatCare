@@ -76,9 +76,9 @@ function openDetails(med) {
         <div class="med-details">
           <h3>{{ med.name }}</h3>
 
-          <p v-if="med.strength || med.purpose" class="med-line">
-            {{ [med.strength, med.purpose].filter(Boolean).join(" · ") }}
-          </p>
+          <p v-if="med.purpose || med.frequency" class="med-line">
+  {{ [med.purpose, med.frequency].filter(Boolean).join(" · ") }}
+</p>
         </div>
 
         <svg

@@ -1,8 +1,11 @@
 <script setup>
 import { useFamily } from "../composables/useFamily";
+import { displayName } from "../utils/format";
 
 const { familyMembers, selectedPatientId, selectPatient, patientInitial } =
   useFamily();
+
+
 </script>
 
 <template>
@@ -29,7 +32,7 @@ const { familyMembers, selectedPatientId, selectPatient, patientInitial } =
         @click="selectPatient(patient.id)"
       >
         <span class="pill-avatar">{{ patientInitial(patient) }}</span>
-        {{ patient.name || "Family member" }}
+        {{ displayName(patient) }}
 
         <span v-if="patient.status === 'pending'" class="pending-tag">
           Awaiting approval

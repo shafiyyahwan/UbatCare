@@ -281,8 +281,9 @@ function editMedicine() {
 
 .details-top h1 {
   margin: 0;
-  font-size: 19px;
-  font-weight: 700;
+  font-size: 23px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .back-btn {

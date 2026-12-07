@@ -1,40 +1,193 @@
 <script setup>
 import { computed, ref } from "vue";
 import { useFamily } from "../../composables/useFamily";
+import { displayName } from "../../utils/format";
 import FamilySelector from "../../components/FamilySelector.vue";
 
-const { selectedPatient, doseLogs } = useFamily();
+const { selectedPatient, doseLogs, loading, error } = useFamily();
 
-/* Timezone-safe local date formatter. */
+const patientName = computed(() => displayName(selectedPatient.value?.name));
+
+const doseRecords = computed(() =>
+  doseLogs.value
+    .filter(
+      (r) =>
+        ["taken", "taken_late", "missed"].includes(r.status) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(r.date) &&
+        /^([01]\d|2[0-3]):[0-5]\d$/.test(r.scheduledTime),
+    )
+    .map((r) => ({
+      ...r,
+      med: r.medicationName || "Medication",
+      time: r.scheduledTime,
+    })),
+);
+const isTaken = (r) => r.status === "taken" || r.status === "taken_late";
+const labels = { taken: "Taken", taken_late: "Taken Late", missed: "Missed" };
+function recordedTime(r) {
+  const d = r.updatedAt?.toDate?.();
+  return d ? d.toLocaleString("en-GB") : "Not available";
+}
+
+/* Timezone-safe local date formatter: always builds YYYY-MM-DD from
+   local-time components, never from UTC (toISOString) values. */
 function localDate(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-const TODAY = localDate();
-
-/* Dummy dose records — connect to Firebase dose_logs when ready. */
-const doseRecords = ref([
-  { id: "r1", med: "Metformin", dosage: "500 mg · 1 tablet", time: "08:00", date: TODAY, status: "taken" },
-  { id: "r2", med: "Vitamin D", dosage: "1 capsule", time: "08:00", date: TODAY, status: "taken" },
-  { id: "r3", med: "Metformin", dosage: "500 mg · 1 tablet", time: "20:00", date: TODAY, status: "upcoming" },
-  { id: "r4", med: "Atorvastatin", dosage: "10 mg · 1 tablet", time: "21:00", date: TODAY, status: "upcoming" },
-  { id: "r5", med: "Metformin", dosage: "500 mg · 1 tablet", time: "08:00", date: "2026-12-05", status: "taken" },
-  { id: "r6", med: "Vitamin D", dosage: "1 capsule", time: "08:00", date: "2026-12-05", status: "missed" },
-  { id: "r7", med: "Atorvastatin", dosage: "10 mg · 1 tablet", time: "21:00", date: "2026-12-05", status: "taken" },
-  { id: "r8", med: "Metformin", dosage: "500 mg · 1 tablet", time: "08:00", date: "2026-12-04", status: "missed" },
-  { id: "r9", med: "Vitamin D", dosage: "1 capsule", time: "08:00", date: "2026-12-04", status: "taken" },
-]);
-
 /* ---------- Overview: calendar period filter ---------- */
 
+const TODAY = localDate();
+
 const periodType = ref("daily"); // 'daily' | 'weekly' | 'monthly'
-const periodAnchor = ref(TODAY);
+const periodAnchor = ref(TODAY); // any date inside the selected period
 
 const periodTypeOptions = [
   { value: "daily", label: "Daily" },
   { value: "weekly", label: "Weekly" },
   { value: "monthly", label: "Monthly" },
 ];
+
+const monthOptions = [
+  { value: 1, label: "January" },
+  { value: 2, label: "February" },
+  { value: 3, label: "March" },
+  { value: 4, label: "April" },
+  { value: 5, label: "May" },
+  { value: 6, label: "June" },
+  { value: 7, label: "July" },
+  { value: 8, label: "August" },
+  { value: 9, label: "September" },
+  { value: 10, label: "October" },
+  { value: 11, label: "November" },
+  { value: 12, label: "December" },
+];
+
+// Years offered in the monthly selector, up to the current year.
+const yearOptions = computed(() => {
+  const currentYear = Number(TODAY.slice(0, 4));
+  const years = [];
+  for (let y = currentYear - 3; y <= currentYear; y++) years.push(y);
+  return years;
+});
+
+// Picker state, kept in sync with the navigation anchor.
+const pickerOpen = ref(false);
+const pickerYear = ref(Number(TODAY.slice(0, 4)));
+const pickerMonth = ref(Number(TODAY.slice(5, 7)));
+const currentYear = Number(TODAY.slice(0, 4));
+
+const pickerAnchorYear = computed(() => Number(periodAnchor.value.slice(0, 4)));
+const pickerAnchorMonth = computed(() =>
+  Number(periodAnchor.value.slice(5, 7)),
+);
+
+function togglePicker() {
+  pickerOpen.value = !pickerOpen.value;
+  // Start browsing from the period currently shown.
+  pickerYear.value = pickerAnchorYear.value;
+  pickerMonth.value = pickerAnchorMonth.value;
+}
+
+function pickDate(date) {
+  periodAnchor.value = date;
+  pickerOpen.value = false;
+}
+
+function pickWeek(week) {
+  // Anchor to the Monday so the week resolves consistently.
+  periodAnchor.value = week.start;
+  pickerOpen.value = false;
+}
+
+function pickMonth(month, year) {
+  // Anchor to day 1 so month navigation never drifts.
+  periodAnchor.value = `${year}-${String(month).padStart(2, "0")}-01`;
+  pickerOpen.value = false;
+}
+
+// A month is future when it starts after today (calendar-date comparison).
+function isMonthInFuture(year, month) {
+  const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
+  const { start } = overviewRange.value;
+  const anchorStart = `${year}-${String(month).padStart(2, "0")}`;
+  return monthStart > TODAY && anchorStart !== start.slice(0, 7);
+}
+
+// A date is future when it is after today (calendar-date comparison).
+function isDateInFuture(date) {
+  return date > TODAY;
+}
+
+function isDateSelected(date) {
+  return (
+    periodType.value === "daily" && isSameCalendarDate(date, periodAnchor.value)
+  );
+}
+
+/* ---------- Daily picker: month grid ---------- */
+
+const pickerWeekdayLabels = ["M", "T", "W", "T", "F", "S", "S"];
+
+// Calendar grid (Mondays first) for the picker's browsed month.
+const pickerCalendar = computed(() => {
+  const first = new Date(pickerYear.value, pickerMonth.value - 1, 1);
+  const grid = [];
+  const cursor = new Date(first);
+  cursor.setDate(cursor.getDate() - ((cursor.getDay() + 6) % 7)); // back to Monday
+
+  for (let i = 0; i < 42; i++) {
+    const iso = localDate(cursor);
+    grid.push({
+      date: iso,
+      day: cursor.getDate(),
+      outside: cursor.getMonth() !== pickerMonth.value - 1,
+    });
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return grid;
+});
+
+function shiftPickerMonth(direction) {
+  const first = new Date(pickerYear.value, pickerMonth.value - 1, 1);
+  first.setMonth(first.getMonth() + direction);
+  pickerYear.value = first.getFullYear();
+  pickerMonth.value = first.getMonth() + 1;
+}
+
+const pickerMonthTitle = computed(() =>
+  new Date(pickerYear.value, pickerMonth.value - 1, 1).toLocaleDateString(
+    "en-GB",
+    { month: "short", year: "numeric" },
+  ),
+);
+
+/* ---------- Weekly picker: weekly calendar ---------- */
+
+// Weekly calendar built from the month grid: each row is one
+// Monday–Sunday week; selecting any date selects the whole row.
+const pickerWeeks = computed(() => {
+  const cells = pickerCalendar.value;
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    const days = cells.slice(i, i + 7);
+    if (days.every((day) => day.outside)) continue;
+
+    const start = days[0].date;
+    const end = days[6].date;
+    weeks.push({
+      start,
+      end,
+      days,
+      current: start <= TODAY && TODAY <= end,
+    });
+  }
+  return weeks;
+});
+
+function isWeekSelected(week) {
+  return week.start === overviewRange.value.start;
+}
 
 // Resolve the anchored period to concrete [start, end] dates.
 const overviewRange = computed(() => {
@@ -49,16 +202,18 @@ const overviewRange = computed(() => {
     const start = new Date(anchor);
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7)); // Monday
     const end = new Date(start);
-    end.setDate(end.getDate() + 6);
+    end.setDate(end.getDate() + 6); // Sunday
     return { start: iso(start), end: iso(end) };
   }
 
+  // monthly: first to last day of the selected month
   return {
     start: iso(new Date(anchor.getFullYear(), anchor.getMonth(), 1)),
     end: iso(new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0)),
   };
 });
 
+// Human-readable label for the period, e.g. "Today" or "Dec 2026".
 const periodLabel = computed(() => {
   const { start, end } = overviewRange.value;
   const fmt = (dateStr, opts) =>
@@ -71,13 +226,24 @@ const periodLabel = computed(() => {
   }
   if (periodType.value === "weekly") {
     const sameMonth = start.slice(0, 7) === end.slice(0, 7);
-    const from = fmt(start, { day: "numeric", month: sameMonth ? undefined : "short" });
+    const from = fmt(start, {
+      day: "numeric",
+      month: sameMonth ? undefined : "short",
+    });
     const to = fmt(end, { day: "numeric", month: "short" });
     return `${from} – ${to}`;
   }
+  // monthly
   return fmt(start, { month: "short", year: "numeric" });
 });
 
+// Calendar-date comparison: compare YYYY-MM-DD strings, never timestamps.
+function isSameCalendarDate(a, b) {
+  return a.slice(0, 10) === b.slice(0, 10);
+}
+
+// The next arrow is disabled only when viewing the current calendar period.
+// Compares calendar dates (YYYY-MM-DD), never timestamps.
 const canGoNext = computed(() => {
   const { start, end } = overviewRange.value;
   return !(TODAY >= start && TODAY <= end);
@@ -94,6 +260,8 @@ function shiftPeriod(direction) {
     anchor.setDate(anchor.getDate() + direction * 7);
     periodAnchor.value = iso(anchor) > TODAY ? TODAY : iso(anchor);
   } else {
+    // Monthly: work from day 1 to avoid month-length drift, and clamp
+    // the day when returning to a shorter month.
     const day = anchor.getDate();
     anchor.setDate(1);
     anchor.setMonth(anchor.getMonth() + direction);
@@ -109,28 +277,23 @@ function shiftPeriod(direction) {
 
 /* ---------- Shared filters ---------- */
 
-const selectedMed = ref("all");
 const historyFilter = ref("all"); // 'all' | 'taken' | 'missed'
 
-const medicationOptions = computed(() => [
-  { value: "all", label: "All Medications" },
-  ...[...new Set(doseRecords.value.map((r) => r.med))].map((med) => ({
-    value: med,
-    label: med,
-  })),
-]);
-
+// Overview records: selected calendar period.
 const overviewRecords = computed(() => {
   const { start, end } = overviewRange.value;
 
-  return doseRecords.value.filter(
-    (r) =>
-      r.date >= start &&
-      r.date <= end &&
-      (selectedMed.value === "all" || r.med === selectedMed.value),
-  );
+  return doseRecords.value.filter((r) => r.date >= start && r.date <= end);
 });
 
+// Intake history records: global period.
+const intakeRecords = computed(() => {
+  const { start, end } = overviewRange.value;
+
+  return doseRecords.value.filter((r) => r.date >= start && r.date <= end);
+});
+
+// Records that have a final outcome (upcoming doses excluded from stats).
 const scoredRecords = computed(() =>
   overviewRecords.value.filter((r) => r.status !== "upcoming"),
 );
@@ -138,7 +301,10 @@ const scoredRecords = computed(() =>
 /* ---------- Summary statistics ---------- */
 
 const takenCount = computed(
-  () => scoredRecords.value.filter((r) => r.status === "taken").length,
+  () => scoredRecords.value.filter((r) => isTaken(r)).length,
+);
+const lateCount = computed(
+  () => scoredRecords.value.filter((r) => r.status === "taken_late").length,
 );
 const missedCount = computed(
   () => scoredRecords.value.filter((r) => r.status === "missed").length,
@@ -160,38 +326,65 @@ const dashOffset = computed(
 
 /* ---------- Bar chart data ---------- */
 
+// Chart granularity per overview period type.
 const barGranularity = computed(() => {
   if (periodType.value === "daily") return "time";
   if (periodType.value === "weekly") return "day";
   return "week";
 });
 
-function weekStart(date) {
-  const d = new Date(date + "T00:00:00");
-  const day = (d.getDay() + 6) % 7;
-  d.setDate(d.getDate() - day);
-  return localDate(d);
-}
-
 const barChart = computed(() => {
   const { start, end } = overviewRange.value;
   const granularity = barGranularity.value;
   const groups = new Map();
 
-  for (const record of scoredRecords.value) {
-    const key =
-      granularity === "time"
-        ? record.time
-        : granularity === "day"
-          ? record.date
-          : weekStart(record.date);
-
-    if (!groups.has(key)) {
-      groups.set(key, { key, taken: 0, missed: 0 });
+  if (granularity === "time") {
+    // Single day: group by scheduled medication time.
+    for (const record of scoredRecords.value) {
+      if (!groups.has(record.time)) {
+        groups.set(record.time, {
+          key: record.time,
+          taken: 0,
+          taken_late: 0,
+          missed: 0,
+        });
+      }
+      groups.get(record.time)[record.status]++;
     }
-    groups.get(key)[record.status]++;
+  } else if (granularity === "day") {
+    // Calendar week: one group per day, Monday to Sunday.
+    for (const record of scoredRecords.value) {
+      if (!groups.has(record.date)) {
+        groups.set(record.date, {
+          key: record.date,
+          taken: 0,
+          taken_late: 0,
+          missed: 0,
+        });
+      }
+      groups.get(record.date)[record.status]++;
+    }
+  } else if (granularity === "week") {
+    // Calendar month: one group per week (Monday start).
+    for (const record of scoredRecords.value) {
+      const key = weekStart(record.date);
+      if (!groups.has(key)) {
+        groups.set(key, { key, taken: 0, taken_late: 0, missed: 0 });
+      }
+      groups.get(key)[record.status]++;
+    }
+  } else {
+    // Calendar year: one group per month.
+    for (const record of scoredRecords.value) {
+      const key = record.date.slice(0, 7);
+      if (!groups.has(key)) {
+        groups.set(key, { key, taken: 0, taken_late: 0, missed: 0 });
+      }
+      groups.get(key)[record.status]++;
+    }
   }
 
+  // Fill in empty groups so the axis shows the full calendar period.
   const entries = [];
   const iso = (d) => localDate(d);
 
@@ -204,20 +397,36 @@ const barChart = computed(() => {
     const last = new Date(end + "T00:00:00");
     while (cursor <= last) {
       const key = iso(cursor);
-      entries.push(groups.get(key) || { key, taken: 0, missed: 0 });
+      entries.push(
+        groups.get(key) || { key, taken: 0, taken_late: 0, missed: 0 },
+      );
       cursor.setDate(cursor.getDate() + 1);
     }
-  } else {
+  } else if (granularity === "week") {
     const cursor = new Date(weekStart(start) + "T00:00:00");
     const last = new Date(end + "T00:00:00");
     while (cursor <= last) {
       const key = iso(cursor);
-      entries.push(groups.get(key) || { key, taken: 0, missed: 0 });
+      entries.push(
+        groups.get(key) || { key, taken: 0, taken_late: 0, missed: 0 },
+      );
       cursor.setDate(cursor.getDate() + 7);
+    }
+  } else {
+    const year = Number(start.slice(0, 4));
+    for (let month = 1; month <= 12; month++) {
+      const key = `${year}-${String(month).padStart(2, "0")}`;
+      entries.push(
+        groups.get(key) || { key, taken: 0, taken_late: 0, missed: 0 },
+      );
     }
   }
 
-  const peak = Math.max(1, ...entries.map((g) => Math.max(g.taken, g.missed)));
+  // Y-axis: whole-number steps scaled to the largest group total.
+  const peak = Math.max(
+    1,
+    ...entries.map((g) => Math.max(g.taken + g.taken_late, g.missed)),
+  );
   const yStep = Math.max(1, Math.ceil(peak / 4));
   const yMax = yStep * Math.ceil(peak / yStep);
 
@@ -225,7 +434,11 @@ const barChart = computed(() => {
     entries: entries.map((group) => ({
       ...group,
       label: barLabel(group.key),
-      takenHeight: Math.round((group.taken / yMax) * 100),
+      takenHeight: ((group.taken + group.taken_late) / yMax) * 100,
+      lateShare:
+        group.taken + group.taken_late
+          ? (group.taken_late / (group.taken + group.taken_late)) * 100
+          : 0,
       missedHeight: Math.round((group.missed / yMax) * 100),
     })),
     yMax,
@@ -233,13 +446,16 @@ const barChart = computed(() => {
   };
 });
 
+// Adaptive X-axis label spacing: thin out labels when groups get narrow.
 const labelEvery = computed(() => {
   const count = barChart.value.entries.length;
   if (count <= 8) return 1;
   if (count <= 14) return 2;
-  return 3;
+  if (count <= 22) return 3;
+  return 5;
 });
 
+// Y-axis tick values, from yMax down to 0 in whole-number steps.
 const yTicks = computed(() => {
   const { yMax, yStep } = barChart.value;
   const ticks = [];
@@ -248,36 +464,63 @@ const yTicks = computed(() => {
   return ticks;
 });
 
+const chartAriaLabel = computed(() => {
+  const granularityText = {
+    time: "by scheduled time",
+    day: "by day",
+    week: "by week",
+    month: "by month",
+  }[barGranularity.value];
+  return `Taken, taken late and missed doses ${granularityText} for ${periodLabel.value}`;
+});
+
 function barLabel(key) {
   const granularity = barGranularity.value;
 
   if (granularity === "time") {
+    // Scheduled medication time, e.g. "8AM".
     const [hour] = key.split(":").map(Number);
     return `${hour % 12 || 12}${hour >= 12 ? "PM" : "AM"}`;
   }
   if (granularity === "day") {
+    // Weekday labels.
     return new Date(key + "T00:00:00").toLocaleDateString("en-GB", {
       weekday: "short",
     });
   }
-  return new Date(key + "T00:00:00").toLocaleDateString("en-GB", {
-    day: "numeric",
+  if (granularity === "week") {
+    // Weekly labels from the Monday, e.g. "24 Nov".
+    return new Date(key + "T00:00:00").toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+    });
+  }
+  // Monthly labels, e.g. "Nov".
+  return new Date(key + "-01T00:00:00").toLocaleDateString("en-GB", {
     month: "short",
   });
 }
 
+// Monday of the week containing the given date.
+function weekStart(date) {
+  const d = new Date(date + "T00:00:00");
+  const day = (d.getDay() + 6) % 7; // Monday = 0
+  d.setDate(d.getDate() - day);
+  return localDate(d);
+}
+
 /* ---------- Intake history grouped by date ---------- */
 
-const intakeRecords = computed(() => overviewRecords.value);
-
 const groupedHistory = computed(() => {
-  let records = intakeRecords.value.filter((r) => r.status !== "upcoming");
+  let records = intakeRecords.value;
 
   if (historyFilter.value !== "all") {
+    // "Taken" covers both on-time and late intakes; each card
+    // keeps its own status label.
     records = records.filter((r) =>
       historyFilter.value === "taken"
-        ? r.status === "taken"
-        : r.status === "missed",
+        ? isTaken(r)
+        : r.status === historyFilter.value,
     );
   }
 
@@ -302,13 +545,6 @@ const groupedHistory = computed(() => {
       doses: [...doses].sort((a, b) => a.time.localeCompare(b.time)),
     }));
 });
-
-function formatTime(time) {
-  const [hour, minute] = String(time).split(":").map(Number);
-  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${
-    hour >= 12 ? "PM" : "AM"
-  }`;
-}
 </script>
 
 <template>
@@ -318,12 +554,21 @@ function formatTime(time) {
       See how well your family member's medication schedule is followed.
     </p>
 
+    <!-- Switch between the elderly this caregiver is connected to -->
     <FamilySelector />
 
-    <template v-if="selectedPatient">
-      <!-- Period filters -->
+    <p v-if="!selectedPatient" class="empty-note">
+      Select a family member above to see their reports.
+    </p>
+
+    <template v-else>
+      <!-- Overview period filter -->
       <div class="filter-bar">
-        <div class="period-type-tabs">
+        <div
+          class="period-type-tabs"
+          role="tablist"
+          aria-label="Select period type"
+        >
           <button
             v-for="option in periodTypeOptions"
             :key="option.value"
@@ -341,6 +586,7 @@ function formatTime(time) {
           </button>
         </div>
 
+        <!-- Period navigation -->
         <div class="period-nav">
           <button
             type="button"
@@ -363,7 +609,31 @@ function formatTime(time) {
             </svg>
           </button>
 
-          <span class="period-label">{{ periodLabel }}</span>
+          <!-- Clickable label opens the month/year picker -->
+          <button
+            type="button"
+            class="period-label"
+            aria-live="polite"
+            :aria-expanded="pickerOpen"
+            aria-haspopup="dialog"
+            @click="togglePicker"
+          >
+            {{ periodLabel }}
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              :class="{ rotated: pickerOpen }"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
 
           <button
             type="button"
@@ -386,21 +656,257 @@ function formatTime(time) {
               <path d="m9 18 6-6-6-6" />
             </svg>
           </button>
-        </div>
 
-        <div class="med-select">
-          <label class="visually-hidden" for="med-filter">
-            Filter by medication
-          </label>
-          <select id="med-filter" v-model="selectedMed">
-            <option
-              v-for="option in medicationOptions"
-              :key="option.value"
-              :value="option.value"
-            >
-              {{ option.label }}
-            </option>
-          </select>
+          <!-- Period picker popover (changes with period type) -->
+          <div
+            v-if="pickerOpen"
+            class="picker-popover"
+            role="dialog"
+            :aria-label="`Pick a ${periodType === 'daily' ? 'date' : periodType === 'weekly' ? 'week' : 'month and year'}`"
+          >
+            <!-- DAILY: calendar -->
+            <template v-if="periodType === 'daily'">
+              <div class="picker-head">
+                <button
+                  type="button"
+                  class="picker-year-arrow"
+                  aria-label="Previous month"
+                  @click="shiftPickerMonth(-1)"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
+
+                <strong>{{ pickerMonthTitle }}</strong>
+
+                <button
+                  type="button"
+                  class="picker-year-arrow"
+                  aria-label="Next month"
+                  :disabled="
+                    pickerYear >= currentYear &&
+                    pickerMonth === Number(TODAY.slice(5, 7))
+                  "
+                  @click="shiftPickerMonth(1)"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+              </div>
+
+              <div class="calendar-grid" aria-label="Select a date">
+                <span
+                  v-for="(label, index) in pickerWeekdayLabels"
+                  :key="index"
+                  class="calendar-weekday"
+                  aria-hidden="true"
+                >
+                  {{ label }}
+                </span>
+
+                <button
+                  v-for="cell in pickerCalendar"
+                  :key="cell.date"
+                  type="button"
+                  class="calendar-day"
+                  :class="{
+                    outside: cell.outside,
+                    selected: isDateSelected(cell.date),
+                    future: isDateInFuture(cell.date),
+                  }"
+                  :aria-selected="isDateSelected(cell.date)"
+                  :disabled="isDateInFuture(cell.date)"
+                  :aria-label="cell.date"
+                  @click="pickDate(cell.date)"
+                >
+                  {{ cell.day }}
+                </button>
+              </div>
+            </template>
+
+            <!-- WEEKLY: weekly calendar, select whole Monday–Sunday rows -->
+            <template v-else-if="periodType === 'weekly'">
+              <div class="picker-head">
+                <button
+                  type="button"
+                  class="picker-year-arrow"
+                  aria-label="Previous month"
+                  @click="shiftPickerMonth(-1)"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
+
+                <strong>{{ pickerMonthTitle }}</strong>
+
+                <button
+                  type="button"
+                  class="picker-year-arrow"
+                  aria-label="Next month"
+                  :disabled="
+                    isMonthInFuture(pickerYear, pickerMonth + 1) ||
+                    (pickerYear === currentYear &&
+                      pickerMonth >= Number(TODAY.slice(5, 7)))
+                  "
+                  @click="shiftPickerMonth(1)"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+              </div>
+
+              <div class="weekly-calendar">
+                <div class="calendar-grid">
+                  <span
+                    v-for="(label, index) in pickerWeekdayLabels"
+                    :key="index"
+                    class="calendar-weekday"
+                    aria-hidden="true"
+                  >
+                    {{ label }}
+                  </span>
+                </div>
+
+                <button
+                  v-for="week in pickerWeeks"
+                  :key="week.start"
+                  type="button"
+                  class="weekly-row calendar-grid"
+                  :class="{ selected: isWeekSelected(week) }"
+                  :disabled="week.start > TODAY"
+                  :aria-pressed="isWeekSelected(week)"
+                  :aria-label="`Week ${week.start} to ${week.end}`"
+                  @click="pickWeek(week)"
+                >
+                  <span
+                    v-for="day in week.days"
+                    :key="day.date"
+                    :class="{ outside: day.outside }"
+                  >
+                    {{ day.day }}
+                  </span>
+                </button>
+              </div>
+            </template>
+
+            <!-- MONTHLY: months and years -->
+            <template v-else>
+              <div class="picker-head">
+                <button
+                  type="button"
+                  class="picker-year-arrow"
+                  aria-label="Show earlier years"
+                  @click="pickerYear--"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
+
+                <strong>{{ pickerYear }}</strong>
+
+                <button
+                  type="button"
+                  class="picker-year-arrow"
+                  aria-label="Show later years"
+                  :disabled="pickerYear >= currentYear"
+                  @click="pickerYear++"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+              </div>
+
+              <div class="picker-grid" role="listbox" aria-label="Select month">
+                <button
+                  v-for="option in monthOptions"
+                  :key="option.value"
+                  type="button"
+                  role="option"
+                  class="picker-month"
+                  :class="{
+                    selected:
+                      pickerYear === pickerAnchorYear &&
+                      option.value === pickerAnchorMonth,
+                    future: isMonthInFuture(pickerYear, option.value),
+                  }"
+                  :aria-selected="
+                    pickerYear === pickerAnchorYear &&
+                    option.value === pickerAnchorMonth
+                  "
+                  :disabled="isMonthInFuture(pickerYear, option.value)"
+                  @click="pickMonth(option.value, pickerYear)"
+                >
+                  {{ option.label.slice(0, 3) }}
+                </button>
+              </div>
+            </template>
+          </div>
         </div>
       </div>
 
@@ -412,8 +918,8 @@ function formatTime(time) {
             role="img"
             :aria-label="
               totalCount
-                ? `Adherence ${adherencePercent} percent`
-                : 'No adherence data'
+                ? `Recorded doses taken ${adherencePercent} percent`
+                : 'No recorded doses'
             "
           >
             <circle
@@ -441,15 +947,15 @@ function formatTime(time) {
             <text x="60" y="58" text-anchor="middle" class="donut-number">
               {{ totalCount ? adherencePercent + "%" : "—" }}
             </text>
-            <text x="60" y="76" text-anchor="middle" class="donut-label">
-              adherence
+            <text x="60" y="73" text-anchor="middle" class="donut-label">
+              <tspan x="60">Recorded</tspan>
+              <tspan x="60" dy="13">Taken</tspan>
             </text>
           </svg>
         </div>
         <p v-if="totalCount" class="adherence-note">
-          {{ selectedPatient.name }} took
-          <strong>{{ takenCount }}</strong> of
-          <strong>{{ totalCount }}</strong> scheduled
+          {{ patientName }} took <strong>{{ takenCount }}</strong> of
+          <strong>{{ totalCount }}</strong> recorded
           {{ totalCount === 1 ? "dose" : "doses" }}.
         </p>
       </div>
@@ -457,8 +963,12 @@ function formatTime(time) {
       <!-- Summary cards -->
       <div class="summary-row">
         <div class="summary-card taken">
-          <span class="summary-number">{{ takenCount }}</span>
+          <span class="summary-number">{{ takenCount - lateCount }}</span>
           <span class="summary-label">Taken</span>
+        </div>
+        <div class="summary-card late">
+          <span class="summary-number">{{ lateCount }}</span
+          ><span class="summary-label">Taken Late</span>
         </div>
         <div class="summary-card missed">
           <span class="summary-number">{{ missedCount }}</span>
@@ -466,54 +976,89 @@ function formatTime(time) {
         </div>
         <div class="summary-card total">
           <span class="summary-number">{{ totalCount }}</span>
-          <span class="summary-label">Total Doses</span>
+          <span class="summary-label">Recorded Doses</span>
         </div>
       </div>
 
-      <!-- Bar chart -->
+      <!-- Bar chart: taken vs missed -->
       <div class="chart-card">
         <h2>
           {{
-            { time: "By Time", day: "By Day", week: "By Week" }[
-              barGranularity
-            ]
+            {
+              time: "By Time",
+              day: "By Day",
+              week: "By Week",
+              month: "By Month",
+            }[barGranularity]
           }}
         </h2>
 
         <div class="chart-body">
+          <!-- Y-axis ticks -->
           <div class="y-axis" :aria-hidden="true">
             <span v-for="tick in yTicks" :key="tick" class="y-tick">
               {{ tick }}
             </span>
           </div>
 
-          <div class="bar-chart" role="img" aria-label="Taken versus missed doses">
+          <div class="chart-scroll" tabindex="0" aria-label="Scrollable chart">
             <div
-              v-for="(group, index) in barChart.entries"
-              :key="group.key"
-              class="bar-group"
+              :style="{
+                minWidth: Math.max(0, barChart.entries.length * 52) + 'px',
+              }"
+              class="bar-chart"
+              role="img"
+              :aria-label="chartAriaLabel"
             >
-              <div class="bar-pair">
-                <div class="bar-col">
-                  <div
-                    class="bar taken-bar"
-                    :style="{ height: group.takenHeight + '%' }"
-                  >
-                    <span v-if="group.taken" class="bar-value">{{ group.taken }}</span>
+              <div
+                v-for="(group, index) in barChart.entries"
+                :key="group.key"
+                class="bar-group"
+              >
+                <div class="bar-pair">
+                  <div class="bar-col">
+                    <div
+                      class="bar stacked-bar"
+                      :style="{ height: group.takenHeight + '%' }"
+                      :title="`Taken: ${group.taken}, Taken Late: ${group.taken_late}`"
+                    >
+                      <div
+                        v-if="group.taken_late > 0"
+                        class="late-segment"
+                        :class="{ 'single-segment': !group.taken }"
+                        :style="{ height: group.lateShare + '%' }"
+                      ></div>
+                      <div
+                        v-if="group.taken > 0"
+                        class="taken-segment"
+                        :class="{ 'single-segment': !group.taken_late }"
+                        :style="{ height: 100 - group.lateShare + '%' }"
+                      ></div>
+                      <span
+                        v-if="group.taken + group.taken_late"
+                        class="bar-value"
+                        >{{ group.taken + group.taken_late }}</span
+                      >
+                    </div>
+                  </div>
+                  <div class="bar-col">
+                    <div
+                      class="bar missed-bar"
+                      :style="{ height: group.missedHeight + '%' }"
+                    >
+                      <span v-if="group.missed" class="bar-value">{{
+                        group.missed
+                      }}</span>
+                    </div>
                   </div>
                 </div>
-                <div class="bar-col">
-                  <div
-                    class="bar missed-bar"
-                    :style="{ height: group.missedHeight + '%' }"
-                  >
-                    <span v-if="group.missed" class="bar-value">{{ group.missed }}</span>
-                  </div>
-                </div>
+                <p
+                  class="bar-label"
+                  :class="{ hidden: index % labelEvery !== 0 }"
+                >
+                  {{ group.label }}
+                </p>
               </div>
-              <p class="bar-label" :class="{ hidden: index % labelEvery !== 0 }">
-                {{ group.label }}
-              </p>
             </div>
           </div>
         </div>
@@ -523,7 +1068,12 @@ function formatTime(time) {
             <span class="legend-dot taken-dot" aria-hidden="true"></span> Taken
           </span>
           <span class="legend-item">
-            <span class="legend-dot missed-dot" aria-hidden="true"></span> Missed
+            <span class="legend-dot late-dot" aria-hidden="true"></span> Taken
+            Late
+          </span>
+          <span class="legend-item">
+            <span class="legend-dot missed-dot" aria-hidden="true"></span>
+            Missed
           </span>
         </div>
       </div>
@@ -534,7 +1084,7 @@ function formatTime(time) {
           <h2>Intake History</h2>
           <div class="history-tabs" role="tablist" aria-label="Filter history">
             <button
-              v-for="option in ['all', 'taken', 'missed']"
+              v-for="option in ['all', 'taken', 'taken_late', 'missed']"
               :key="option"
               type="button"
               role="tab"
@@ -543,20 +1093,24 @@ function formatTime(time) {
               :aria-selected="historyFilter === option"
               @click="historyFilter = option"
             >
-              {{ option.charAt(0).toUpperCase() + option.slice(1) }}
+              {{ labels[option] || "All" }}
             </button>
           </div>
         </div>
 
-        <p class="history-scope-note">
-          Showing records for {{ periodLabel }}.
+        <p v-if="loading" class="empty-note">Loading records…</p>
+        <p v-else-if="error" class="empty-note" role="alert">
+          {{ error }}
+        </p>
+        <p v-else-if="!groupedHistory.length" class="empty-note">
+          No medication records for {{ patientName }} yet.
         </p>
 
-        <p v-if="!groupedHistory.length" class="empty-note">
-          No medication records yet.
-        </p>
-
-        <div v-for="group in groupedHistory" :key="group.date" class="date-group">
+        <div
+          v-for="group in groupedHistory"
+          :key="group.date"
+          class="date-group"
+        >
           <h3 class="date-heading">{{ group.heading }}</h3>
 
           <article
@@ -566,57 +1120,41 @@ function formatTime(time) {
           >
             <div class="history-icon" :class="dose.status" aria-hidden="true">
               <svg
-                v-if="dose.status === 'taken'"
-                width="20"
-                height="20"
+                width="23"
+                height="23"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="2.5"
+                stroke-width="2"
                 stroke-linecap="round"
                 stroke-linejoin="round"
               >
-                <path d="m5 12 4 4L19 6" />
-              </svg>
-              <svg
-                v-else
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M6 6l12 12M18 6 6 18" />
+                <g transform="rotate(45 12 12)">
+                  <rect x="7" y="2" width="10" height="20" rx="5" />
+                  <path d="M7 12h10" />
+                </g>
               </svg>
             </div>
 
             <div class="history-details">
-              <h4>{{ dose.med }}</h4>
+              <div class="history-name">
+                <h4>{{ dose.med }}</h4>
+                <span class="status-badge" :class="'badge-' + dose.status">{{
+                  labels[dose.status]
+                }}</span>
+              </div>
               <p>{{ dose.dosage }}</p>
-              <p>Scheduled: {{ formatTime(dose.time) }}</p>
             </div>
-
-            <span
-              class="status-badge"
-              :class="dose.status === 'taken' ? 'badge-taken' : 'badge-missed'"
-            >
-              {{ dose.status === "taken" ? "Taken" : "Missed" }}
-            </span>
           </article>
         </div>
       </div>
     </template>
-
-    <p v-else class="empty-note">
-      Select a family member above to see their reports.
-    </p>
   </section>
 </template>
 
 <style scoped>
+/* ---------- Page ---------- */
+
 .tab-page {
   box-sizing: border-box;
   width: 100%;
@@ -625,8 +1163,9 @@ function formatTime(time) {
 }
 
 .tab-page h1 {
-  margin: 0 0 10px;
+  margin: 0 0 16px;
   font-size: 23px;
+  font-weight: 600;
   color: var(--text);
 }
 
@@ -672,6 +1211,7 @@ function formatTime(time) {
 }
 
 .period-nav {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -694,6 +1234,11 @@ function formatTime(time) {
   background: var(--lavender);
   color: var(--primary-dark);
   cursor: pointer;
+  transition: 0.15s ease;
+}
+
+.nav-arrow:hover:not(:disabled) {
+  background: #dcc8f3;
 }
 
 .nav-arrow:disabled {
@@ -701,43 +1246,225 @@ function formatTime(time) {
   cursor: not-allowed;
 }
 
+/* Clickable period label + picker */
+
 .period-label {
   flex: 1;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
   font-size: 14px;
   font-weight: 600;
   color: var(--text);
+  cursor: pointer;
+  transition: 0.15s ease;
 }
 
-.med-select select {
-  width: 100%;
-  min-height: 46px;
-  padding: 10px 12px;
+.period-label:hover {
+  background: var(--lavender);
+}
+
+.period-label svg {
+  transition: transform 0.2s ease;
+  color: var(--muted);
+}
+
+.period-label svg.rotated {
+  transform: rotate(180deg);
+}
+
+.picker-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  width: min(260px, 100%);
+  padding: 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 10px 30px rgba(112, 66, 173, 0.18);
+}
+
+.picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.picker-head strong {
+  flex: 1;
+  text-align: center;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.picker-year-arrow {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 9px;
+  background: var(--lavender);
+  color: var(--primary-dark);
+  cursor: pointer;
+  transition: 0.15s ease;
+}
+
+.picker-year-arrow:hover:not(:disabled) {
+  background: #dcc8f3;
+}
+
+.picker-year-arrow:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.picker-month {
+  min-height: 44px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
   background: white;
   color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: 0.15s ease;
+}
+
+.picker-month:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--lavender);
+}
+
+.picker-month.selected {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: white;
+  font-weight: 600;
+}
+
+.picker-month:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Daily picker: calendar grid */
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.calendar-weekday {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  padding-bottom: 4px;
+}
+
+.calendar-day {
+  min-height: 38px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: 0.15s ease;
+}
+
+.calendar-day:hover:not(:disabled):not(.selected) {
+  background: var(--lavender);
+}
+
+.calendar-day.selected {
+  background: var(--primary);
+  color: white;
+  font-weight: 700;
+}
+
+.calendar-day.future {
+  color: #c4bcdc;
+  cursor: not-allowed;
+}
+
+.calendar-day.outside {
+  color: #b9aed0;
+}
+
+/* Weekly picker: weekly calendar */
+
+.weekly-calendar {
+  display: grid;
+  gap: 4px;
+}
+
+.weekly-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: 9px;
+  min-height: 38px;
+  align-items: center;
+  padding: 4px 0;
   font: inherit;
-  font-size: 14px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.weekly-row:hover:not(:disabled):not(.selected) {
+  background: var(--lavender);
+}
+
+.weekly-row.selected {
+  background: var(--lavender);
+  color: var(--primary-dark);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
+.weekly-row:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* ---------- Adherence donut ---------- */
 
 .adherence-card {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 16px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: white;
+  padding: 18px;
   margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: white;
 }
 
 .donut {
-  width: 130px;
-  height: 130px;
-  flex-shrink: 0;
+  width: 140px;
+  height: 140px;
 }
 
 .donut svg {
@@ -750,58 +1477,65 @@ function formatTime(time) {
 }
 
 .donut-number {
-  font-size: 24px;
+  font-family: inherit;
+  font-size: 25px;
   font-weight: 700;
   fill: var(--text);
 }
 
 .donut-label {
+  font-family: inherit;
   font-size: 11px;
   fill: var(--muted);
 }
 
 .adherence-note {
-  margin: 0;
+  margin: 10px 0 0;
   font-size: 13px;
-  line-height: 1.6;
+  text-align: center;
   color: var(--muted);
 }
 
 .adherence-note strong {
-  color: var(--text);
+  color: var(--primary-dark);
 }
 
 /* ---------- Summary cards ---------- */
 
 .summary-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 14px;
 }
 
 .summary-card {
   padding: 14px 8px;
-  border-radius: 14px;
+  border-radius: 16px;
   text-align: center;
+  border: 1px solid var(--border);
 }
 
 .summary-card.taken {
   background: #e5f6e9;
+  border-color: #c4e8ce;
 }
 
 .summary-card.missed {
-  background: #fbe4e1;
+  background: #ede9fe;
+  border-color: #ddd6fe;
 }
 
 .summary-card.total {
   background: var(--lavender);
+  border-color: #d9c7f0;
 }
 
 .summary-number {
   display: block;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
+  line-height: 1;
 }
 
 .summary-card.taken .summary-number {
@@ -809,7 +1543,7 @@ function formatTime(time) {
 }
 
 .summary-card.missed .summary-number {
-  color: #b3372a;
+  color: #6d28d9;
 }
 
 .summary-card.total .summary-number {
@@ -818,95 +1552,106 @@ function formatTime(time) {
 
 .summary-label {
   display: block;
-  margin-top: 2px;
+  margin-top: 6px;
   font-size: 11px;
+  font-weight: 600;
   color: var(--muted);
 }
 
 /* ---------- Bar chart ---------- */
 
 .chart-card {
-  padding: 16px;
+  padding: 18px;
+  margin-bottom: 20px;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 20px;
   background: white;
-  margin-bottom: 14px;
 }
 
 .chart-card h2 {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text);
 }
 
 .chart-body {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 
 .y-axis {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  height: 160px;
+  align-items: flex-end;
+  height: 150px;
   flex-shrink: 0;
+  padding-bottom: 22px; /* align ticks with the plot area above labels */
+  margin-top: 18px;
+  box-sizing: border-box;
 }
 
 .y-tick {
   font-size: 10px;
+  font-weight: 600;
   color: var(--muted);
-  text-align: right;
-  min-width: 20px;
+  line-height: 1;
+}
+
+.chart-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-top: 18px;
 }
 
 .bar-chart {
-  flex: 1;
   display: flex;
   align-items: flex-end;
-  gap: 6px;
-  height: 184px;
+  gap: 8px;
+  height: 150px;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
 }
 
 .bar-group {
   flex: 1;
   min-width: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  height: 100%;
-  justify-content: flex-end;
 }
 
 .bar-pair {
+  flex: 1;
   display: flex;
   align-items: flex-end;
-  gap: 3px;
-  height: 160px;
-  width: 100%;
   justify-content: center;
+  gap: 4px;
 }
 
 .bar-col {
-  width: 14px;
   height: 100%;
+  width: 16px;
+  min-width: 0;
+  flex-shrink: 1;
   display: flex;
   align-items: flex-end;
 }
 
 .bar {
   width: 100%;
-  border-radius: 6px 6px 0 0;
-  min-height: 2px;
+  min-height: 0;
+  border-radius: 6px 6px 2px 2px;
   position: relative;
-}
-
-.taken-bar {
-  background: var(--primary);
+  transition: height 0.4s ease;
 }
 
 .missed-bar {
-  background: #e5a4a0;
+  background: #e2a1a1;
 }
 
 .bar-value {
@@ -915,14 +1660,18 @@ function formatTime(time) {
   left: 50%;
   transform: translateX(-50%);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--muted);
 }
 
 .bar-label {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
+  text-align: center;
   font-size: 10px;
+  font-weight: 600;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -932,8 +1681,12 @@ function formatTime(time) {
 
 .chart-legend {
   display: flex;
-  gap: 16px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--lavender);
 }
 
 .legend-item {
@@ -945,8 +1698,8 @@ function formatTime(time) {
 }
 
 .legend-dot {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border-radius: 3px;
 }
 
@@ -955,21 +1708,44 @@ function formatTime(time) {
 }
 
 .missed-dot {
-  background: #e5a4a0;
+  background: #e2a1a1;
+}
+
+.late-dot {
+  background: #e9ad61;
+}
+
+.stacked-bar {
+  display: flex;
+  flex-direction: column;
+}
+
+.late-segment {
+  background: #e9ad61;
+  border-radius: 6px 6px 0 0;
+}
+
+.taken-segment {
+  background: var(--primary);
+  border-radius: 0 0 2px 2px;
+}
+
+.stacked-bar > .single-segment {
+  border-radius: 6px 6px 2px 2px;
+}
+
+.stacked-bar > div {
+  flex-shrink: 0;
 }
 
 /* ---------- Intake history ---------- */
 
-.history-section {
-  margin-top: 4px;
-}
-
 .section-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
 .section-head h2 {
@@ -985,15 +1761,17 @@ function formatTime(time) {
 }
 
 .history-tab {
-  min-height: 36px;
-  padding: 6px 12px;
+  flex: 1;
+  min-height: 40px;
+  padding: 8px;
   border: 1.5px solid var(--border);
-  border-radius: 999px;
+  border-radius: 6px;
   background: white;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition: 0.15s ease;
 }
 
 .history-tab.active {
@@ -1003,48 +1781,41 @@ function formatTime(time) {
   font-weight: 600;
 }
 
-.history-scope-note {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.empty-note {
-  margin: 16px 0;
-  text-align: center;
-  font-size: 13px;
-  color: var(--muted);
-}
-
 .date-group {
-  margin-top: 14px;
+  margin-bottom: 16px;
 }
 
 .date-heading {
   margin: 0 0 8px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--primary-dark);
 }
 
 .history-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 12px;
+  padding: 13px;
   margin-bottom: 8px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 16px;
   background: white;
 }
 
 .history-icon {
-  width: 38px;
-  height: 38px;
+  width: 50px;
+  height: 50px;
   flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+}
+
+.history-icon svg {
+  width: 20px;
+  height: 20px;
 }
 
 .history-icon.taken {
@@ -1053,8 +1824,8 @@ function formatTime(time) {
 }
 
 .history-icon.missed {
-  background: #fbe4e1;
-  color: #b3372a;
+  background: #fdeaea;
+  color: #c0392b;
 }
 
 .history-details {
@@ -1067,21 +1838,32 @@ function formatTime(time) {
   font-size: 14px;
   font-weight: 600;
   color: var(--text);
-  overflow-wrap: anywhere;
 }
 
 .history-details p {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--muted);
+}
+
+.history-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.history-name h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .status-badge {
   flex-shrink: 0;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 7px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .badge-taken {
@@ -1090,9 +1872,26 @@ function formatTime(time) {
 }
 
 .badge-missed {
-  background: #fbe4e1;
-  color: #b3372a;
+  background: #ede9fe;
+  color: #6d28d9;
 }
+
+.history-icon.taken_late,
+.badge-taken_late {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.empty-note {
+  padding: 18px;
+  border: 1px dashed var(--border);
+  border-radius: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------- Accessibility ---------- */
 
 .visually-hidden {
   position: absolute;
@@ -1104,11 +1903,32 @@ function formatTime(time) {
   white-space: nowrap;
 }
 
+button:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--primary-dark);
+  outline-offset: 3px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .donut-ring,
-  .period-type-tab,
-  .nav-arrow {
+  * {
     transition: none !important;
   }
+}
+
+.history-tabs,
+.period-type-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 4px;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+
+.history-tab,
+.period-type-tab {
+  flex: 1 0 auto;
+  border-radius: 999px;
+  white-space: nowrap;
+  padding: 8px 14px;
 }
 </style>

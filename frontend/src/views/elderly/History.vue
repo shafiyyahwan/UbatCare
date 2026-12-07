@@ -273,16 +273,7 @@ function shiftPeriod(direction) {
 
 /* ---------- Shared filters ---------- */
 
-const selectedMed = ref("all"); // 'all' | medication name
 const historyFilter = ref("all"); // 'all' | 'taken' | 'missed'
-
-const medicationOptions = computed(() => [
-  { value: "all", label: "All Medications" },
-  ...[...new Set(doseRecords.value.map((r) => r.med))].map((med) => ({
-    value: med,
-    label: med,
-  })),
-]);
 
 // Overview records: selected calendar period + medication.
 const overviewRecords = computed(() => {
@@ -291,8 +282,7 @@ const overviewRecords = computed(() => {
   return doseRecords.value.filter(
     (r) =>
       r.date >= start &&
-      r.date <= end &&
-      (selectedMed.value === "all" || r.med === selectedMed.value),
+      r.date <= end,
   );
 });
 
@@ -303,8 +293,7 @@ const intakeRecords = computed(() => {
   return doseRecords.value.filter(
     (r) =>
       r.date >= start &&
-      r.date <= end &&
-      (selectedMed.value === "all" || r.med === selectedMed.value),
+      r.date <= end,
   );
 });
 
@@ -530,7 +519,13 @@ const groupedHistory = computed(() => {
   let records = intakeRecords.value;
 
   if (historyFilter.value !== "all") {
-    records = records.filter((r) => r.status === historyFilter.value);
+    // "Taken" covers both on-time and late intakes; each card
+    // keeps its own status label.
+    records = records.filter((r) =>
+      historyFilter.value === "taken"
+        ? isTaken(r)
+        : r.status === historyFilter.value,
+    );
   }
 
   const groups = new Map();
@@ -555,14 +550,6 @@ const groupedHistory = computed(() => {
     }));
 });
 
-/* ---------- Helpers ---------- */
-
-function formatTime(time) {
-  const [hour, minute] = time.split(":").map(Number);
-  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${
-    hour >= 12 ? "PM" : "AM"
-  }`;
-}
 </script>
 
 <template>
@@ -916,22 +903,6 @@ function formatTime(time) {
           </template>
         </div>
       </div>
-
-      <!-- Shared medication filter -->
-      <div class="med-select">
-        <label class="visually-hidden" for="med-filter">
-          Filter by medication
-        </label>
-        <select id="med-filter" v-model="selectedMed">
-          <option
-            v-for="option in medicationOptions"
-            :key="option.value"
-            :value="option.value"
-          >
-            {{ option.label }}
-          </option>
-        </select>
-      </div>
     </div>
 
     <!-- Adherence donut -->
@@ -971,9 +942,10 @@ function formatTime(time) {
           <text x="60" y="58" text-anchor="middle" class="donut-number">
             {{ totalCount ? adherencePercent + "%" : "—" }}
           </text>
-          <text x="60" y="76" text-anchor="middle" class="donut-label">
-            recorded taken
-          </text>
+          <text x="60" y="73" text-anchor="middle" class="donut-label">
+  <tspan x="60">Recorded</tspan>
+  <tspan x="60" dy="13">Taken</tspan>
+</text>
         </svg>
       </div>
       <p v-if="totalCount" class="adherence-note">
@@ -1117,8 +1089,6 @@ function formatTime(time) {
         </div>
       </div>
 
-      <p class="history-scope-note">Showing records for {{ periodLabel }}.</p>
-
       <p v-if="intakeLoading" class="empty-note">Loading records…</p>
       <p v-else-if="intakeError" class="empty-note" role="alert">
         {{ intakeError }}
@@ -1161,7 +1131,6 @@ function formatTime(time) {
               }}</span>
             </div>
             <p>{{ dose.dosage }}</p>
-            <p>Scheduled: {{ formatTime(dose.time) }}</p>
           </div>
         </article>
       </div>
@@ -1180,8 +1149,9 @@ function formatTime(time) {
 }
 
 .tab-page h1 {
-  margin: 0 0 10px;
+  margin: 0 0 16px;
   font-size: 23px;
+  font-weight: 600;
   color: var(--text);
 }
 
@@ -1467,36 +1437,6 @@ function formatTime(time) {
 
 /* Intake history scope note */
 
-.history-scope-note {
-  margin: 0 0 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.med-select select {
-  width: 100%;
-  height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: white;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  font-family: inherit;
-  outline: none;
-  cursor: pointer;
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23756b85' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 14px center;
-}
-
-.med-select select:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(139, 92, 199, 0.12);
-}
-
 /* ---------- Adherence donut ---------- */
 
 .adherence-card {
@@ -1533,7 +1473,7 @@ function formatTime(time) {
 
 .donut-label {
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10px;
   fill: var(--muted);
 }
 
@@ -1778,7 +1718,7 @@ function formatTime(time) {
   min-height: 40px;
   padding: 8px;
   border: 1.5px solid var(--border);
-  border-radius: 10px;
+  border-radius: 6px;
   background: white;
   color: var(--muted);
   font-size: 12px;
@@ -1917,9 +1857,6 @@ select:focus-visible {
 }
 .status-badge {
   border-radius: 999px;
-}
-.donut-label {
-  font-size: 8px;
 }
 .summary-row {
   grid-template-columns: repeat(2, minmax(0, 1fr));

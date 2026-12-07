@@ -1,9 +1,10 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { onAuthStateChanged, signOut } from "firebase/auth";
-import { useRouter } from "vue-router";
+import { useRouter, useRoute } from "vue-router";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { auth, db } from "../../firebase";
+import { displayName } from "../../utils/format";
 import defPfp1 from "../../assets/5.png";
 import defPfp2 from "../../assets/6.png";
 import defPfp3 from "../../assets/7.png";
@@ -110,6 +111,7 @@ const modal = ref(""),
   code = ref(""),
   error = ref("");
 const router = useRouter();
+const route = useRoute();
 const submitting = ref(false);
 const successMessage = ref("");
 const avatars = [
@@ -170,6 +172,19 @@ function connect() {
   successMessage.value = "";
   modal.value = "connect";
 }
+watch(
+  () => route.query.connect,
+  (value) => {
+    if (value !== "true") return;
+
+    connect();
+
+    const query = { ...route.query };
+    delete query.connect;
+    router.replace({ query });
+  },
+  { immediate: true },
+);
 
 async function submitCode() {
   if (submitting.value) return;
@@ -359,7 +374,7 @@ async function logout() {
             <circle cx="12" cy="13" r="4" /></svg
         ></span>
       </button>
-      <h2>{{ profile.name }}</h2>
+      <h2>{{ displayName(profile.name) }}</h2>
       <span class="role">Caregiver Account</span>
     </section>
     <section class="profile-panel">
@@ -414,14 +429,14 @@ async function logout() {
       <div v-for="r in pendingRequests" :key="'pending-' + r.id" class="caregiver">
         <img :src="elderlyAvatars[r.avatar] || elderlyPfp1" alt="Family member avatar" />
         <div class="grow">
-          <strong class="caregiver-name">{{ r.name }}</strong>
+          <strong class="caregiver-name">{{ displayName(r.name) }}</strong>
           <span class="pending">Pending</span>
         </div>
       </div>
       <div v-for="c in caregivers" :key="c.id" class="caregiver">
         <img :src="elderlyAvatars[c.avatar] || elderlyPfp1" alt="Family member avatar" />
         <div class="grow">
-          <strong class="caregiver-name">{{ c.name }}</strong>
+          <strong class="caregiver-name">{{ displayName(c.name) }}</strong>
           <span class="connected">Connected</span>
         </div>
         <button class="request-action reject" aria-label="Disconnect family member" @click="active = c; disconnectError = ''; modal = 'disconnect';">
@@ -549,7 +564,7 @@ async function logout() {
           >
           <template v-else-if="modal === 'disconnect'">
             <h2>Disconnect family member?</h2>
-            <p>Remove {{ active?.name }} from your family list?</p>
+            <p>Remove {{ displayName(active?.name) }} from your family list?</p>
             <p v-if="disconnectError" role="alert" style="color: #bd4053">{{ disconnectError }}</p>
             <button class="danger" @click="remove" :disabled="disconnecting">
               {{ disconnecting ? "Disconnecting..." : "Disconnect" }}

@@ -3,6 +3,7 @@
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useFamily } from "../../composables/useFamily";
+import { displayName } from "../../utils/format";
 import FamilySelector from "../../components/FamilySelector.vue";
 
 const router = useRouter();
@@ -16,8 +17,10 @@ const isConnected = computed(
 );
 
 const patientName = computed(
-  () => selectedPatient.value?.name || "them"
+  () => displayName(selectedPatient.value?.name) || "them"
 );
+
+
 
 watch(
   () => selectedPatient.value?.id,
@@ -53,28 +56,10 @@ function viewMedicine(med) {
 
 /* ---------- Helpers ---------- */
 
-function formatTime(time) {
-  const [hour, minute] = String(time).split(":").map(Number);
-  const period = hour >= 12 ? "PM" : "AM";
-
-  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${period}`;
-}
-
-function formatTimes(med) {
-  const times = [...(med.times || med.scheduleTimes || [])]
-    .filter((time) =>
-      /^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))
-    )
-    .sort();
-
-  return times.map(formatTime).join(" · ") || "—";
-}
-
 function medicineDescription(med) {
   return [
-    med.strength,
+    med.purpose,
     med.quantity,
-    med.meal_instruction,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -148,10 +133,6 @@ function medicineDescription(med) {
               class="med-line"
             >
               {{ medicineDescription(med) }}
-            </p>
-
-            <p class="med-time">
-              {{ formatTimes(med) }}
             </p>
           </div>
 
@@ -237,7 +218,7 @@ function medicineDescription(med) {
 }
 
 .med-page h1 {
-  margin: 0 0 6px;
+  margin: 0 0 16px;
   font-size: 23px;
   font-weight: 600;
   color: var(--text);
@@ -328,14 +309,6 @@ function medicineDescription(med) {
   margin: 3px 0 0;
   font-size: 12px;
   color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
-.med-time {
-  margin: 3px 0 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--primary-dark);
   overflow-wrap: anywhere;
 }
 

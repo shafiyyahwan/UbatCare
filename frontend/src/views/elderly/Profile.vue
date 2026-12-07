@@ -4,6 +4,7 @@ import { onAuthStateChanged, signOut } from "firebase/auth";
 import { useRouter } from "vue-router";
 import { doc, getDoc, updateDoc, FieldPath } from "firebase/firestore";
 import { auth, db } from "../../firebase";
+import { displayName } from "../../utils/format";
 import defPfp1 from "../../assets/1.png";
 import defPfp2 from "../../assets/2.png";
 import defPfp3 from "../../assets/3.png";
@@ -552,7 +553,7 @@ onUnmounted(() => unsubscribe());
             <circle cx="12" cy="13" r="4" /></svg
         ></span>
       </button>
-      <h2>{{ profile.name }}</h2>
+      <h2>{{ displayName(profile.name) }}</h2>
       <span class="role">Elderly Account</span>
     </section>
     <section class="profile-panel">
@@ -607,7 +608,7 @@ onUnmounted(() => unsubscribe());
         />
         <div class="grow">
           <strong class="caregiver-name">
-            {{ r.caregiverName }}
+            {{ displayName(r.caregiverName) }}
           </strong>
           <span class="pending">Pending</span>
         </div>
@@ -656,7 +657,7 @@ onUnmounted(() => unsubscribe());
             alt="Caregiver profile picture"
           />
           <div class="grow">
-            <strong class="caregiver-name">{{ c.name }}</strong>
+            <strong class="caregiver-name">{{ displayName(c.name) }}</strong>
             <span class="connected">Connected</span>
           </div>
           <button
@@ -1046,7 +1047,7 @@ onUnmounted(() => unsubscribe());
             </section>
           </template>
           <template v-else-if="modal === 'caregiver'"
-            ><h2>{{ active.name }}</h2>
+            ><h2>{{ displayName(active.name) }}</h2>
             <p>{{ active.relationship }} · Connected</p>
             <button class="danger" @click="modal = 'disconnect'">
               Disconnect Caregiver
@@ -1054,7 +1055,7 @@ onUnmounted(() => unsubscribe());
           >
           <template v-else-if="modal === 'disconnect'"
             ><h2>Disconnect caregiver?</h2>
-            <p>Remove {{ active.name }} from your caregiver list?</p>
+            <p>Remove {{ displayName(active.name) }} from your caregiver list?</p>
             <p v-if="disconnectError" role="alert" style="color: #bd4053">
               {{ disconnectError }}
             </p>

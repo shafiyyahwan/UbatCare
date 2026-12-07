@@ -7,7 +7,7 @@ export function createFamily() {
  const familyMembers = ref([]), selectedPatientId = ref(""), meds = ref([]), doseLogs = ref([]), loading = ref(false), error = ref("");
  const linkMessage = ref(""), linkError = ref("");
  const selectedPatient = computed(() => familyMembers.value.find(p => p.id === selectedPatientId.value) || null);
- let stop = null, timer = null, generation = 0;
+  let stop = null, stopDoseLogs = null, timer = null, generation = 0;
  async function refreshFamily() {
   const user = auth.currentUser; if (!user) return;
   try {
@@ -25,12 +25,16 @@ export function createFamily() {
   if (user) {refreshFamily(); timer=setInterval(refreshFamily,5000);}
  });
  watch(selectedPatientId, id => {
-  const current = ++generation; stop?.(); stop=null; meds.value=[]; error.value=""; loading.value=!!id;
+  const current = ++generation; stop?.(); stop=null; stopDoseLogs?.(); stopDoseLogs=null; meds.value=[]; doseLogs.value=[]; error.value=""; loading.value=!!id;
   if (!id || !selectedPatient.value) {loading.value=false; return;}
   stop=onSnapshot(query(collection(db,"medications"),where("elderlyId","==",id)), snapshot => {
    if(current!==generation) return;
    meds.value=snapshot.docs.map(d=>({...d.data(),id:d.id})).filter(m=>m.active!==false); loading.value=false;
   }, e=>{if(current===generation){meds.value=[];error.value=e.message;loading.value=false;}});
+  stopDoseLogs=onSnapshot(query(collection(db,"dose_logs"),where("elderlyId","==",id)), snapshot => {
+   if(current!==generation) return;
+   doseLogs.value=snapshot.docs.map(d=>({...d.data(),id:d.id}));
+  }, e=>{if(current===generation){doseLogs.value=[];error.value=e.message;}});
  }, {flush:"sync"});
  function selectPatient(id){if(familyMembers.value.some(p=>p.id===id)) selectedPatientId.value=id;}
  function target(id){if(!auth.currentUser || !id || selectedPatient.value?.id!==id) throw Error("Select an approved family member"); return id;}
