@@ -582,6 +582,13 @@ async function save() {
   margin-bottom: 18px;
 }
 
+input[type="time"] {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
 h1 {
   font-size: 23px;
   font-weight: 600;
