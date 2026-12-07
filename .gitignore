@@ -12,4 +12,3 @@ backend/uploads/
 *firebase-adminsdk*.json
 serviceAccountKey.json
 ubatcare-test.json
-firebase.js

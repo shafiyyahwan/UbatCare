@@ -39,7 +39,7 @@ async function fetchConnectedCaregivers() {
     const token = await user.getIdToken();
 
     const response = await fetch(
-      "http://127.0.0.1:5000/api/pairing/connected",
+      import.meta.env.VITE_API_URL + "/api/pairing/connected",
       {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -68,7 +68,7 @@ async function fetchPendingRequests() {
   try {
     const token = await user.getIdToken();
 
-    const response = await fetch("http://127.0.0.1:5000/api/pairing/pending", {
+    const response = await fetch(import.meta.env.VITE_API_URL + "/api/pairing/pending", {
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -103,7 +103,7 @@ async function respondRequest(requestId, action) {
 
     const token = await user.getIdToken();
 
-    const response = await fetch("http://127.0.0.1:5000/api/pairing/respond", {
+    const response = await fetch(import.meta.env.VITE_API_URL + "/api/pairing/respond", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -285,7 +285,7 @@ async function generateCode() {
 
     const token = await user.getIdToken();
 
-    const response = await fetch("http://127.0.0.1:5000/api/pairing/generate", {
+    const response = await fetch(import.meta.env.VITE_API_URL + "/api/pairing/generate", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -374,7 +374,7 @@ async function remove() {
     if (!user) throw new Error("Please sign in again.");
     const token = await user.getIdToken();
     const response = await fetch(
-      "http://127.0.0.1:5000/api/pairing/disconnect",
+      import.meta.env.VITE_API_URL + "/api/pairing/disconnect",
       {
         method: "POST",
         headers: {

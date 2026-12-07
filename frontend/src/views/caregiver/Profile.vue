@@ -66,12 +66,12 @@ async function fetchFamily() {
   try {
     const token = await user.getIdToken();
     const headers = { Authorization: `Bearer ${token}` };
-    const response = await fetch("http://127.0.0.1:5000/api/pairing/connected", { headers });
+    const response = await fetch(import.meta.env.VITE_API_URL + "/api/pairing/connected", { headers });
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.message);
     if (auth.currentUser?.uid !== user.uid) return;
     caregivers.value = Array.isArray(result.data) ? result.data : [];
-    const pendingResponse = await fetch("http://127.0.0.1:5000/api/pairing/outgoing", { headers });
+    const pendingResponse = await fetch(import.meta.env.VITE_API_URL + "/api/pairing/outgoing", { headers });
     const pendingResult = await pendingResponse.json();
     if (!pendingResponse.ok || !pendingResult.success) throw new Error("Pending requests could not be loaded.");
     if (auth.currentUser?.uid !== user.uid) return;
@@ -212,7 +212,7 @@ async function submitCode() {
 
     const token = await user.getIdToken();
 
-    const response = await fetch("http://127.0.0.1:5000/api/pairing/request", {
+    const response = await fetch(import.meta.env.VITE_API_URL + "/api/pairing/request", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -298,7 +298,7 @@ async function remove() {
     const user = auth.currentUser;
     if (!user) throw new Error("Please sign in again.");
     const token = await user.getIdToken();
-    const response = await fetch("http://127.0.0.1:5000/api/pairing/disconnect", {
+    const response = await fetch(import.meta.env.VITE_API_URL + "/api/pairing/disconnect", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ linkedUserId }),
