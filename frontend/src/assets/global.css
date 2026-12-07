@@ -218,8 +218,18 @@ textarea {
   }
 }
 
-@media (min-width: 768px) {
-  #app {
+/* Desktop phone scaling */
+@media (min-width: 501px) {
+  .phone-frame {
+    width: var(--phone-width);
+    height: var(--phone-height);
     zoom: 0.67;
+  }
+}
+
+/* Smaller laptop screens */
+@media (min-width: 501px) and (max-height: 615px) {
+  .phone-frame {
+    zoom: 0.60;
   }
 }
