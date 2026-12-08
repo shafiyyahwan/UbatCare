@@ -7,6 +7,7 @@ import { doc, collection, query, where, onSnapshot } from "firebase/firestore";
 import caregiver from "../../assets/caregiver.png";
 import { auth, db } from "../../firebase";
 import { displayName } from "../../utils/format";
+import { isExpired, stockRef, stockStatus, expiryStatus } from "../../utils/medicineStock";
 const router = useRouter();
 const { familyMembers, selectedPatientId, selectedPatient, selectPatient, meds, loading, error } = useFamily();
 const user = ref({name: ""});
@@ -84,6 +85,88 @@ const dateKey = computed(() =>
 const today = computed(
   () => `${dateKey.value.year}-${dateKey.value.month}-${dateKey.value.day}`,
 );
+const stockById = ref({});
+const stockUid = ref(auth.currentUser?.uid ?? null);
+const stopStockAuth = onAuthStateChanged(auth, current => { stockUid.value = current?.uid ?? null; });
+onUnmounted(stopStockAuth);
+const activeMedicineIds = computed(() => meds.value
+  .filter(m => m.elderlyId === selectedPatientId.value && m.active !== false && m.status !== "draft")
+  .map(m => String(m.id)).sort());
+watch([stockUid, selectedPatientId, () => selectedPatient.value?.status, () => JSON.stringify(activeMedicineIds.value)], ([uid, patientId, connection, ids], _, onCleanup) => {
+  stockById.value = {};
+  if (!uid || !patientId || connection !== "connected") return;
+  let active = true;
+  const stops = JSON.parse(ids).map(id => onSnapshot(stockRef(id), snapshot => {
+    if (active && auth.currentUser?.uid === uid && selectedPatientId.value === patientId) {
+      stockById.value = { ...stockById.value, [id]: snapshot.exists() && snapshot.data().elderlyId === patientId ? snapshot.data() : null };
+    }
+  }, err => {
+    if (active) {
+      stockById.value = { ...stockById.value, [id]: null };
+      console.error("Unable to load medicine stock", err);
+    }
+  }));
+  onCleanup(() => { active = false; stops.forEach(stop => stop()); });
+}, { immediate: true, flush: "sync" });
+
+const medicineAlerts = computed(() => {
+  if (!stockUid.value || selectedPatient.value?.status !== "connected" || loading.value || error.value) return [];
+
+  const groups = new Map();
+
+  function add(key, level, title, med, detail = "", note = "") {
+    if (!groups.has(key)) groups.set(key, { key, level, title, items: [], note });
+    groups.get(key).items.push({ id: med.id, name: med.name || "Medicine", detail });
+  }
+
+  for (const med of meds.value) {
+    if (med.elderlyId !== selectedPatientId.value || med.active === false || med.status === "draft") continue;
+
+    const expiry = expiryStatus(med.more?.expiry_date, today.value);
+
+    if (expiry?.level === "danger") {
+      add("expired", "danger", "Expired medicine", med, "", "Consult your pharmacist for a replacement.");
+    } else if (expiry?.level === "warning") {
+      if (expiry.label.startsWith("Expires")) {
+        add("expiring", "warning", "Expiring soon", med, expiry.label);
+      } else {
+        add("verify-expiry", "warning", "Check expiry date", med, "", "Verify the expiry date on the label.");
+      }
+    }
+
+    const stock = stockById.value[String(med.id)];
+    const status = stockStatus(stock, med);
+
+    if (!status || status.level === "neutral") continue;
+
+    if (status.label === "Out of stock (recorded)") {
+      add("empty", "danger", "Out of stock", med, "", "Please arrange a refill.");
+    } else if (status.label === "Low stock (recorded)") {
+      add("low", "warning", "Low medicine stock", med, `${stock.remaining} ${stock.unit} left`);
+    } else if (status.level === "danger") {
+      add("discrepancy", "danger", "Stock discrepancy", med, "", "Please verify the stock count.");
+    } else {
+      add("verify-stock", "warning", "Check medicine stock", med, "", "Verify the quantity and unit.");
+    }
+  }
+
+  const order = [
+    "expired",
+    "empty",
+    "discrepancy",
+    "low",
+    "expiring",
+    "verify-expiry",
+    "verify-stock"
+  ];
+
+  return order.filter(key => groups.has(key)).map(key => {
+    const group = groups.get(key);
+    if (key === "expired" && group.items.length > 1) group.title = "Expired medicines";
+    return group;
+  });
+});
+
 const clock = computed(() =>
   Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", {
@@ -104,9 +187,12 @@ const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 // Flat dose list derived from medicines + intake records.
 // Drafts and medicines with reminders turned off are skipped, and
 // invalid or empty times are ignored so one bad record cannot break Home.
+const expiredMedicines = computed(() =>
+  meds.value.filter(med => med.active !== false && med.status !== "draft" && isExpired(med, today.value))
+);
 const doses = computed(() =>
   meds.value
-    .filter((med) => med.status !== "draft")
+    .filter((med) => med.active !== false && med.status !== "draft" && !isExpired(med, today.value))
     .flatMap((med) =>
       [...new Set(med.times || [])]
         .filter((time) => typeof time === "string" && TIME_PATTERN.test(time))
@@ -282,6 +368,29 @@ function formatTime(time) {
       <p v-else-if="!familyMembers.length" class="empty-schedule">Your family’s medication progress will appear here once connected.</p>
       <p v-else-if="familyMembers.length && !ready">Loading schedule...</p>
       <template v-if="ready">
+      <section v-if="medicineAlerts.length" class="medicine-alerts" aria-label="Medicine alerts">
+        <div class="medicine-alert-heading">
+          <h2>Medicine Alerts</h2>
+          <span>{{ medicineAlerts.length }} {{ medicineAlerts.length === 1 ? 'alert' : 'alerts' }}</span>
+        </div>
+        <p class="medicine-alert-patient">For {{ displayName(selectedPatient.name) }}</p>
+        <button v-for="alert in medicineAlerts" :key="alert.key" type="button"
+          class="medicine-alert" :class="alert.level"
+          @click="router.push('/caregiver/medicines')">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>
+          </svg>
+          <span class="medicine-alert-copy">
+            <strong>{{ alert.title }}{{ alert.items.length > 1 ? ` (${alert.items.length})` : '' }}</strong>
+            <span v-if="!alert.items.some(item => item.detail)">{{ alert.items.map(item => item.name).join(', ') }}</span>
+            <template v-else>
+              <span v-for="item in alert.items" :key="item.id">{{ item.name }} — {{ item.detail }}</span>
+            </template>
+            <span v-if="alert.note">{{ alert.note }}</span>
+          </span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </section>
       <!-- Today's progress -->
       <section class="progress-card">
         <h2>Today's Progress</h2>
@@ -365,7 +474,7 @@ function formatTime(time) {
           </button>
         </div>
 
-        <p v-if="!timeline.length" class="empty-schedule">No medicines scheduled yet.</p>
+        <p v-if="!timeline.length" class="empty-schedule">{{ expiredMedicines.length ? "No eligible medicines scheduled. Check expired supplies in Medicines." : "No medicines scheduled yet." }}</p>
         <div class="period-list">
           <article
             v-for="group in timeline"
@@ -470,6 +579,22 @@ function formatTime(time) {
   </div>
 </template>
 <style scoped>
+.medicine-alerts { display: grid; gap: 10px; margin-bottom: 18px; }
+.medicine-alert-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.medicine-alert-heading h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
+.medicine-alert-heading > span { font-size: 12px; color: var(--muted); }
+.medicine-alert { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px; border: 0; border-radius: 14px; text-align: left; font: inherit; cursor: pointer; }
+.medicine-alert.danger { background: #fdeaea; color: #9b2222; }
+.medicine-alert.warning { background: #fff3df; color: #87520e; }
+.medicine-alert svg { flex-shrink: 0; }
+.medicine-alert-copy { flex: 1; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.medicine-alert-copy strong { font-size: 14px; font-weight: 700; }
+.medicine-alert-copy > span { font-size: 13px; line-height: 1.5; }
+
+
+.medicine-alert-patient { margin: 0; font-size: 12px; color: var(--muted); }
+
+
 /* ---------- Layout ---------- */
 
 .dashboard {

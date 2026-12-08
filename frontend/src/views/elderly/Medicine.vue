@@ -1,4 +1,5 @@
 <script setup>
+import MedicineStock from "../../components/MedicineStock.vue";
 import { ref, computed, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useMedication } from "../../composables/useMedication";
@@ -105,9 +106,8 @@ function openDetails(med) {
     </p>
 
     <div v-else class="med-list">
-      <article
-        v-for="med in sortedMeds"
-        :key="med.id"
+      <div v-for="med in sortedMeds" :key="med.id" class="stock-card-group">
+        <article
         class="med-card"
         role="button"
         tabindex="0"
@@ -126,7 +126,7 @@ function openDetails(med) {
         </div>
 
         <div class="med-details">
-          <h3>{{ med.name }}</h3>
+          <h3>{{ med.name }} <MedicineStock :med="med" compact /></h3>
           <p v-if="med.purpose || med.frequency" class="med-line">
             {{ [med.purpose, med.frequency].filter(Boolean).join(" · ") }}
           </p>
@@ -138,6 +138,7 @@ function openDetails(med) {
           <path d="m9 6 6 6-6 6" />
         </svg>
       </article>
+        </div>
     </div>
   </section>
 
@@ -154,6 +155,7 @@ function openDetails(med) {
 </template>
 
 <style scoped>
+.stock-card-group { display:grid; gap:6px; min-width:0; }
 .schedule {
   padding: 16px;
 }

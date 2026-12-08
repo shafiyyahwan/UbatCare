@@ -1,5 +1,15 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import { onSnapshot } from "firebase/firestore";
+import {
+  stockRef,
+  stockStatus,
+  expiryStatus,
+  doseAmount,
+  doseUnit,
+  numeric,
+  setStockCount,
+} from "../../utils/medicineStock";
 import { useRoute, useRouter } from "vue-router";
 import { useMedication } from "../../composables/useMedication";
 
@@ -74,13 +84,109 @@ function editMedicine() {
     query: { id: med.value.id },
   });
 }
+
+/* ---------- Stock and expiry ---------- */
+const stock = ref(null);
+const stockLoading = ref(false);
+const stockError = ref("");
+const countOpen = ref(false);
+const countValue = ref("");
+const countSaving = ref(false);
+const countError = ref("");
+
+watch(
+  () => med.value?.id,
+  (id, _, onCleanup) => {
+    stock.value = null;
+    stockError.value = "";
+    countOpen.value = false;
+    countError.value = "";
+    stockLoading.value = !!id;
+    if (!id) return;
+    const stop = onSnapshot(
+      stockRef(id),
+      (snapshot) => {
+        stock.value = snapshot.exists() ? snapshot.data() : null;
+        stockLoading.value = false;
+        stockError.value = "";
+      },
+      () => {
+        stock.value = null;
+        stockLoading.value = false;
+        stockError.value = "Unable to load stock.";
+      },
+    );
+    onCleanup(stop);
+  },
+  { immediate: true },
+);
+
+const expiry = computed(() => expiryStatus(med.value?.more?.expiry_date));
+const expired = computed(() => expiry.value?.label === "Expired");
+const stockState = computed(() => stockStatus(stock.value, med.value));
+const canCount = computed(
+  () => !!doseAmount(med.value) && !stockLoading.value && !stockError.value,
+);
+const stockText = computed(() =>
+  stockLoading.value
+    ? "Loading…"
+    : stockError.value
+      ? "Unavailable"
+      : stock.value
+        ? `${stock.value.remaining} ${stock.value.unit}`
+        : "Not recorded",
+);
+const lowStock = computed(
+  () => stockState.value?.label === "Low stock (recorded)",
+);
+const emptyStock = computed(
+  () => stockState.value?.label === "Out of stock (recorded)",
+);
+const discrepancy = computed(
+  () => stockState.value?.label === "Stock discrepancy — check supply",
+);
+const verifyStock = computed(
+  () => stockState.value?.label === "Verify stock unit / quantity",
+);
+function openCount() {
+  countValue.value =
+    stock.value &&
+    stock.value.unit === doseUnit(med.value) &&
+    stock.value.remaining >= 0
+      ? String(stock.value.remaining)
+      : "";
+  countError.value = "";
+  countOpen.value = true;
+}
+async function saveCount() {
+  if (!canCount.value || countSaving.value) return;
+  if (numeric(countValue.value) === null) {
+    countError.value = "Enter a valid non-negative stock count.";
+    return;
+  }
+  countSaving.value = true;
+  countError.value = "";
+  try {
+    await setStockCount(med.value, countValue.value);
+    countOpen.value = false;
+  } catch (err) {
+    countError.value = err.message || "Unable to update stock.";
+  } finally {
+    countSaving.value = false;
+  }
+}
 </script>
 
 <template>
   <div class="details-page">
     <!-- Header -->
     <header class="details-top">
-      <button class="back-btn" type="button" aria-label="Go back" @click="goBack">
+      <button
+        class="back-btn"
+        type="button"
+        aria-label="Go back"
+        @click="goBack"
+      >
         <svg
           width="22"
           height="22"
@@ -103,7 +209,9 @@ function editMedicine() {
     </main>
     <main v-else-if="error" class="details-body">
       <p role="alert">Failed to load medicine.</p>
-      <button class="btn-primary" type="button" @click="goBack">Back to My Medicines</button>
+      <button class="btn-primary" type="button" @click="goBack">
+        Back to My Medicines
+      </button>
     </main>
     <main v-else-if="missing" class="details-body">
       <div class="section-card not-found">
@@ -120,6 +228,51 @@ function editMedicine() {
     </main>
 
     <main v-else class="details-body">
+      <section v-if="expired" class="notice danger-notice" role="status">
+        <strong>This medicine has expired.</strong>
+        <p>
+          Reminders are hidden. Consult your pharmacist about replacement supply
+          and prescribed treatment.
+        </p>
+      </section>
+
+      <section
+        v-else-if="expiry?.level === 'warning'"
+        class="notice warning-notice"
+        role="status"
+      >
+        <strong>{{ expiry.label }}</strong>
+        <p>Please check the expiry date on your medicine label.</p>
+      </section>
+
+      <section
+        v-if="emptyStock || discrepancy"
+        class="notice danger-notice"
+        role="status"
+      >
+        <strong>{{ emptyStock ? "Out of stock" : "Stock discrepancy" }}</strong>
+        <p>
+          {{
+            emptyStock
+              ? "Please check your supply and arrange a refill."
+              : "Please check and update your remaining stock."
+          }}
+        </p>
+      </section>
+
+      <section v-else-if="lowStock" class="notice warning-notice" role="status">
+        <strong>Low medicine stock</strong>
+        <p>Only {{ stockText }} remaining. Please arrange a refill soon.</p>
+      </section>
+
+      <section
+        v-else-if="verifyStock"
+        class="notice warning-notice"
+        role="status"
+      >
+        <strong>Stock verification needed</strong>
+        <p>Please check the recorded quantity and unit.</p>
+      </section>
       <!-- Medication Details -->
       <section class="section-card">
         <h2>Medication Details</h2>
@@ -169,7 +322,11 @@ function editMedicine() {
             <dt>Scheduled dose times</dt>
             <dd :class="{ na: !scheduledTimes.length }">
               <template v-if="scheduledTimes.length">
-                <span v-for="time in scheduledTimes" :key="time" class="time-chip">
+                <span
+                  v-for="time in scheduledTimes"
+                  :key="time"
+                  class="time-chip"
+                >
                   {{ time }}
                 </span>
               </template>
@@ -193,15 +350,46 @@ function editMedicine() {
         <dl class="info-list">
           <div class="info-row">
             <dt>Quantity supplied</dt>
-            <dd :class="{ na: !med.more?.quantity_supplied }">
-              {{ med.more?.quantity_supplied || "Not provided" }}
+            <dd
+              :class="{
+                na:
+                  med.more?.quantity_supplied == null ||
+                  med.more?.quantity_supplied === '',
+              }"
+            >
+              {{
+                med.more?.quantity_supplied === "" ||
+                med.more?.quantity_supplied == null
+                  ? "Not provided"
+                  : med.more.quantity_supplied
+              }}
             </dd>
           </div>
 
           <div class="info-row">
+            <dt>Remaining stock</dt>
+            <dd
+              :class="{
+                na: !stock,
+                'value-danger': stockState?.level === 'danger',
+                'value-warning': stockState?.level === 'warning',
+              }"
+            >
+              {{ stockText }}
+            </dd>
+          </div>
+          <div class="info-row">
             <dt>Manufacturer</dt>
-            <dd :class="{ na: !med.manual?.manufacturer && !med.ocr?.manufacturer }">
-              {{ med.manual?.manufacturer || med.ocr?.manufacturer || "Not provided" }}
+            <dd
+              :class="{
+                na: !med.manual?.manufacturer && !med.ocr?.manufacturer,
+              }"
+            >
+              {{
+                med.manual?.manufacturer ||
+                med.ocr?.manufacturer ||
+                "Not provided"
+              }}
             </dd>
           </div>
 
@@ -214,18 +402,64 @@ function editMedicine() {
 
           <div class="info-row">
             <dt>Expiry date</dt>
-            <dd :class="{ na: !med.more?.expiry_date }">
+            <dd
+              :class="{
+                na: !med.more?.expiry_date,
+                'value-danger': expired,
+                'value-warning': expiry?.level === 'warning',
+              }"
+            >
               {{ med.more?.expiry_date || "Not provided" }}
             </dd>
           </div>
 
           <div class="info-row">
             <dt>Additional notes</dt>
-            <dd :class="{ na: !med.additional_instructions && !med.more?.additional_notes }">
-              {{ med.additional_instructions || med.more?.additional_notes || "Not provided" }}
+            <dd
+              :class="{
+                na: !med.additional_instructions && !med.more?.additional_notes,
+              }"
+            >
+              {{
+                med.additional_instructions ||
+                med.more?.additional_notes ||
+                "Not provided"
+              }}
             </dd>
           </div>
         </dl>
+        <p v-if="stockError" class="value-danger" role="alert">
+          {{ stockError }}
+        </p>
+        <form v-if="countOpen" class="count-form" @submit.prevent="saveCount">
+          <label for="stock-count"
+            >Confirmed remaining stock ({{ doseUnit(med) }})</label
+          >
+          <input
+            id="stock-count"
+            v-model="countValue"
+            type="number"
+            min="0"
+            max="1000000000"
+            step="any"
+            required
+            :disabled="countSaving"
+          />
+          <p v-if="countError" class="value-danger" role="alert">
+            {{ countError }}
+          </p>
+          <button type="submit" class="btn-primary" :disabled="countSaving">
+            {{ countSaving ? "Saving…" : "Save Stock Count" }}
+          </button>
+          <button
+            type="button"
+            class="stock-link"
+            :disabled="countSaving"
+            @click="countOpen = false"
+          >
+            Cancel
+          </button>
+        </form>
       </section>
 
       <!-- Actions -->
@@ -245,15 +479,25 @@ function editMedicine() {
       <div class="popup" role="alertdialog" aria-label="Remove medicine">
         <h2>Remove medicine?</h2>
         <p>
-          {{ med?.name }} will be removed from your medicines and schedule.
-          This cannot be undone.
+          {{ med?.name }} will be removed from your medicines and schedule. This
+          cannot be undone.
         </p>
 
-        <button class="popup-delete" type="button" @click="confirmRemove" :disabled="removing">
+        <button
+          class="popup-delete"
+          type="button"
+          @click="confirmRemove"
+          :disabled="removing"
+        >
           {{ removing ? "Removing..." : "Remove" }}
         </button>
 
-        <button class="popup-cancel" type="button" @click="cancelRemove" :disabled="removing">
+        <button
+          class="popup-cancel"
+          type="button"
+          @click="cancelRemove"
+          :disabled="removing"
+        >
           Cancel
         </button>
       </div>
@@ -281,9 +525,8 @@ function editMedicine() {
 
 .details-top h1 {
   margin: 0;
-  font-size: 23px;
-  font-weight: 600;
-  color: var(--text);
+  font-size: 19px;
+  font-weight: 700;
 }
 
 .back-btn {
@@ -478,5 +721,64 @@ button:disabled {
 button:focus-visible {
   outline: 3px solid var(--primary-dark);
   outline-offset: 2px;
+}
+
+.notice {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid;
+}
+.notice strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 5px;
+}
+.notice p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.danger-notice {
+  background: #fdeaea;
+  color: #a12828;
+  border-color: #efb1b1;
+}
+.warning-notice {
+  background: #fff4df;
+  color: #966012;
+  border-color: #efd3a1;
+}
+.info-row dd.value-danger,
+.value-danger {
+  color: #b3372a;
+}
+.info-row dd.value-warning {
+  color: #a66c12;
+}
+.stock-link {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--primary-dark);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.count-form {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  font-size: 13px;
+}
+.count-form input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font: inherit;
 }
 </style>

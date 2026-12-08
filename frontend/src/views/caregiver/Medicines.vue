@@ -1,4 +1,5 @@
 <script setup>
+import MedicineStock from "../../components/MedicineStock.vue";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useFamily } from "../../composables/useFamily";
@@ -88,6 +89,9 @@ function medicineDescription(med) {
 <template>
   <section class="med-page">
     <h1>Medicines</h1>
+    <p class="page-description">
+      Manage medicines for your family member.
+    </p>
     <FamilySelector />
 
     <template v-if="isConnected">
@@ -119,10 +123,9 @@ function medicineDescription(med) {
       </p>
 
       <div v-else class="med-list">
+        <div v-for="med in sortedMeds" :key="med.id" class="stock-card-group">
         <article
-          v-for="med in sortedMeds"
-          :key="med.id"
-          class="med-card"
+        class="med-card"
           role="button"
           tabindex="0"
           :aria-label="'View details for ' + med.name"
@@ -140,7 +143,7 @@ function medicineDescription(med) {
           </div>
 
           <div class="med-details">
-            <h3>{{ med.name }}</h3>
+            <h3>{{ med.name }} <MedicineStock :med="med" compact /></h3>
             <p v-if="medicineDescription(med)" class="med-line">
               {{ medicineDescription(med) }}
             </p>
@@ -152,6 +155,7 @@ function medicineDescription(med) {
             <path d="m9 6 6 6-6 6" />
           </svg>
         </article>
+        </div>
       </div>
     </template>
 
@@ -182,6 +186,7 @@ function medicineDescription(med) {
 </template>
 
 <style scoped>
+.stock-card-group { display:grid; gap:6px; min-width:0; }
 .med-page {
   padding: 16px;
 }
@@ -191,6 +196,12 @@ function medicineDescription(med) {
   font-size: 23px;
   font-weight: 600;
   color: var(--text);
+}
+
+.page-description {
+  margin: 0 0 18px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .list-head {
