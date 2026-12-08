@@ -582,7 +582,8 @@ async function save() {
   margin-bottom: 18px;
 }
 
-input[type="time"] {
+input[type="time"],
+input[type="date"] {
   display: block;
   width: 100%;
   min-width: 0;
@@ -592,7 +593,8 @@ input[type="time"] {
   appearance: none;
 }
 
-input[type="time"]::-webkit-date-and-time-value {
+input[type="time"]::-webkit-date-and-time-value,
+input[type="date"]::-webkit-date-and-time-value {
   text-align: left;
   min-width: 0;
 }
